@@ -60,6 +60,7 @@ pub(super) fn message(
         Error::Json => cocoa(4864),
         Error::Unavailable => "설정을 복구한 후 다시 시도하세요.".into(),
         Error::WrongAccount => "선택한 계정과 로그인한 계정이 다릅니다. 기존 계정으로 로그인하거나 새 계정으로 연결하세요.".into(),
+        Error::UnverifiedGemini => "새 파일이 기존 Gemini 계정의 로그인 정보인지 확인할 수 없습니다. 갱신한 기존 파일을 사용하거나 새 계정으로 연결하세요.".into(),
         Error::MissingRefresh => "갱신 가능한 로그인이 필요합니다. 다시 로그인하세요.".into(),
         Error::Vault => failure::STORAGE.into(),
         Error::LargeImport => "로그인 파일 크기가 너무 큽니다.".into(),

@@ -284,7 +284,10 @@ impl Dashboard {
     pub fn open_connect(&mut self, p: &str, target: Option<&Account>) {
         self.dialog = Some(Dialog::Connect(Box::new(Connect {
             provider: provider(p),
-            path: self.state.defaults(p),
+            path: target
+                .filter(|account| !account.path.is_empty())
+                .map(|account| account.path.clone())
+                .unwrap_or_else(|| self.state.defaults(p)),
             alias: target.map(|a| a.name.clone()).unwrap_or_default(),
             replacing: target.map(|a| a.id.clone()),
             consent: false,
@@ -733,6 +736,8 @@ impl Dashboard {
         browse_requested: &mut bool,
         #[cfg(windows)] stack: &crate::windows_text::TextStack,
     ) -> bool {
+        let replacing = c.replacing.is_some();
+        let claude_help = replacing && c.provider == "Claude";
         if let Some(remaining) = c.reply_time_left() {
             ui.ctx()
                 .request_repaint_after_for(remaining, ViewportId::ROOT);
@@ -744,6 +749,7 @@ impl Dashboard {
             if self.capture_dialog {
                 c.inputs = None;
             } else if c.inputs.is_none()
+                && (!replacing || c.provider == "Gemini")
                 && let Some(parent) = self.selectable_text.as_ref().and_then(|v| v.sheet_view())
             {
                 c.inputs = Some(crate::mac::ConnectionFields::new(parent, ui.ctx()));
@@ -757,8 +763,12 @@ impl Dashboard {
             return true;
         }
         let locked = c.pending.is_some() || c.logging();
-        let title = if c.replacing.is_some() {
-            "Codex 다시 로그인"
+        let title = if replacing {
+            match c.provider {
+                "Claude" => "Claude 로그인 안내",
+                "Gemini" => "Gemini 로그인 파일 갱신",
+                _ => "Codex 다시 로그인",
+            }
         } else {
             "계정 연결"
         };
@@ -793,9 +803,19 @@ impl Dashboard {
             form_text(ui, title, 24., true, p.ink);
         }
         ui.add_space(if MAC { 20. } else { 0. });
+        if replacing {
+            form_text(ui, &c.alias, 13., true, p.ink);
+            ui.add_space(8.);
+        }
         form_text(
             ui,
-            if !MAC {
+            if claude_help {
+                "아래 설정 폴더를 사용하는 Claude Code 세션에서 /login으로 다시 로그인하세요. 로그인한 뒤 메시지를 한 번 보내면 QuotaBar가 새 사용량을 읽습니다."
+            } else if replacing && c.provider == "Codex" {
+                "이 카드와 같은 ChatGPT 계정과 워크스페이스로 로그인하세요."
+            } else if replacing {
+                "Gemini CLI에서 같은 계정으로 다시 로그인하고 갱신된 로그인 파일을 선택하세요."
+            } else if !MAC {
                 "구독 사용량을 확인할 서비스를 선택하세요."
             } else if c.browser && c.provider == "Codex" {
                 "브라우저에서 로그인하면 계정 연결과 토큰 갱신을 앱이 관리합니다."
@@ -807,8 +827,13 @@ impl Dashboard {
             p.muted,
         );
         ui.add_space(20.);
+        if claude_help {
+            ui.add(Label::new(rich(&c.path, 12., false, p.ink).monospace()).selectable(true));
+            ui.add_space(20.);
+            return action(ui, "닫기", true, p).clicked();
+        }
         let prev = c.provider;
-        let _picker = ui.add_enabled_ui(!locked && c.replacing.is_none(), |ui| {
+        let picker = |ui: &mut Ui| {
             #[cfg(target_os = "macos")]
             {
                 if let Some(s) = ui
@@ -847,7 +872,8 @@ impl Dashboard {
                     c.provider = providers[index];
                 }
             }
-        });
+        };
+        let _picker = (!replacing).then(|| ui.add_enabled_ui(!locked, picker));
         if prev != c.provider {
             c.path = self.state.defaults(c.provider);
             c.consent = false;
@@ -861,13 +887,15 @@ impl Dashboard {
             }
         }
         #[cfg(windows)]
-        {
+        if let Some(picker) = _picker {
             stack.advance(control_line);
-            gap_after_single_line(ui, _picker.response.rect.height(), 14., 20.);
+            gap_after_single_line(ui, picker.response.rect.height(), 14., 20.);
         }
         #[cfg(target_os = "macos")]
-        ui.add_space(20.);
-        if MAC && c.provider == "Codex" && c.replacing.is_none() {
+        if !replacing {
+            ui.add_space(20.);
+        }
+        if MAC && c.provider == "Codex" && !replacing {
             ui.add_enabled_ui(!locked, |ui| {
                 if let Some(s) = ui
                     .horizontal(|ui| {
@@ -889,7 +917,7 @@ impl Dashboard {
             ui.add_space(20.);
         }
         #[cfg(target_os = "macos")]
-        {
+        if !replacing {
             sheet_field_caption(ui, "계정 이름", p);
             ui.add_enabled_ui(!locked, |ui| {
                 crate::mac::connection_input(
@@ -899,7 +927,7 @@ impl Dashboard {
             });
             ui.add_space(20.);
         }
-        let browser = MAC && c.provider == "Codex" && c.browser;
+        let browser = c.provider == "Codex" && c.browser && (MAC || replacing);
         #[cfg(target_os = "macos")]
         if browser && let Some(fields) = &c.inputs {
             fields.hide_path();
@@ -914,7 +942,7 @@ impl Dashboard {
             full_button(ui, s, primary, p, top)
         };
         #[cfg(windows)]
-        if c.provider == "Codex" {
+        if c.provider == "Codex" && !replacing {
             form_text(
                 ui,
                 "브라우저 로그인은 Codex CLI가 필요합니다. 앱 계정은 CLI의 현재 로그인과 별도로 유지됩니다.",
@@ -959,7 +987,7 @@ impl Dashboard {
                 ui.add_space(7.);
             }
             let browse = ui
-                .add_enabled_ui(MAC || !locked, |ui| {
+                .add_enabled_ui(!locked || MAC && !replacing, |ui| {
                     #[cfg(target_os = "macos")]
                     {
                         ui.horizontal(|ui| {
@@ -1022,7 +1050,7 @@ impl Dashboard {
                 );
                 stack.advance(control_line);
             });
-        } else {
+        } else if !replacing {
             let note = if c.provider == "Gemini" {
                 "Gemini Code Assist의 현재 지원 대상 조직 계정만 연결할 수 있습니다. 개인용 종료 및 서버 정책에 따라 조회가 거절될 수 있습니다."
             } else {
@@ -1060,10 +1088,22 @@ impl Dashboard {
             ui.add(Label::new(rich(error, 12., false, color)).selectable(true));
         }
         ui.add_space(if MAC { 20. } else { 22. });
-        let enabled = (!MAC || !self.state.demo)
+        let enabled = (!self.state.demo || !MAC && !replacing)
             && (c.provider != "Claude" || c.consent)
-            && (!MAC || browser || !c.path.is_empty())
+            && (browser || !(MAC || replacing) || !c.path.trim().is_empty())
+            && (MAC || !browser || self.state.raw["loggingIn"] != true)
             && !locked;
+        let submit_label = if browser {
+            if MAC {
+                "ChatGPT로 로그인"
+            } else {
+                "브라우저로 Codex 로그인"
+            }
+        } else if replacing {
+            "로그인 파일 갱신"
+        } else {
+            "연결"
+        };
         let mut close = false;
         let submit = if MAC {
             #[cfg(target_os = "macos")]
@@ -1076,16 +1116,7 @@ impl Dashboard {
                 |ui| {
                     let submit = ui
                         .add_enabled_ui(enabled, |ui| {
-                            action(
-                                ui,
-                                if browser {
-                                    "ChatGPT로 로그인"
-                                } else {
-                                    "연결"
-                                },
-                                true,
-                                p,
-                            )
+                            action(ui, submit_label, true, p)
                         })
                         .inner
                         .clicked();
@@ -1097,8 +1128,13 @@ impl Dashboard {
                 || enabled && (field_command == Some(Key::Enter)
                     || ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter)))
         } else {
-            ui.add_enabled_ui(enabled, |ui| full(ui, "연결", true))
-                .inner
+            let submit = ui
+                .add_enabled_ui(enabled, |ui| full(ui, submit_label, true))
+                .inner;
+            if replacing {
+                close = full(ui, "취소", false);
+            }
+            submit
         };
         if !submit {
             return close;
@@ -1106,16 +1142,25 @@ impl Dashboard {
         if browser {
             #[cfg(target_os = "macos")]
             c.start_login();
-        } else if MAC {
+            #[cfg(windows)]
+            {
+                self.wire.action("relogin", json!(c.replacing));
+                return true;
+            }
+        } else if MAC || replacing {
             // The monitor may acknowledge the request before the next AppKit frame.
             #[cfg(target_os = "macos")]
             if let Some(fields) = &c.inputs {
                 fields.lock_alias();
             }
-            let id = self.wire.action(
-                "connect",
-                json!({"provider":c.provider.to_ascii_lowercase(),"path":c.path,"alias":c.alias}),
-            );
+            let mut payload = json!({"provider":c.provider.to_ascii_lowercase(),"path":c.path});
+            if MAC {
+                payload["alias"] = json!(c.alias);
+            }
+            if let Some(target) = &c.replacing {
+                payload["replacing"] = json!(target);
+            }
+            let id = self.wire.action(if MAC { "connect" } else { "import" }, payload);
             c.wait_for_reply(id, ui.ctx());
         } else {
             if c.provider == "Claude" {
@@ -1134,7 +1179,7 @@ impl Connect {
     fn request_error(&self, code: &str, message: &str) -> String {
         // The file form displays localizedDescription. The browser flow displays
         // ProviderError.message directly, including when the monitor fails to reply.
-        if MAC && !(self.provider == "Codex" && self.browser) {
+        if MAC && self.replacing.is_none() && !(self.provider == "Codex" && self.browser) {
             format!("[{code}] {message}")
         } else {
             message.to_owned()
@@ -1176,9 +1221,6 @@ impl Connect {
                     note(ui, "ChatGPT 계정으로 로그인하세요. 인증 정보는 이 Mac의 사용자 전용 파일에 저장하고, 만료 시 자동 갱신합니다.", p.ink);
                     note(ui, "키체인 승인창은 사용하지 않습니다. 로그인 파일은 별도 암호화 없이 파일 접근 권한으로 보호됩니다.", p.muted);
                     note(ui, "각 계정을 별도로 연결할 수 있습니다. 기존 Codex CLI의 로그인 상태는 그대로 유지됩니다.", p.muted);
-                    if self.replacing.is_some() {
-                        note(ui, "선택한 카드와 같은 계정·워크스페이스로 로그인하세요. 연결이 완료되면 자동 갱신으로 전환됩니다.", p.muted);
-                    }
                     if self.login.is_some() {
                         ui.horizontal(|ui| {
                             ui.add(Spinner::new().size(13.));
@@ -1188,6 +1230,8 @@ impl Connect {
                             ui.hyperlink_to("로그인 페이지 다시 열기", url);
                         }
                     }
+                } else if self.replacing.is_some() {
+                    note(ui, "기존 계정과 일치하는 파일을 연결하면 사용량을 다시 조회합니다.", p.ink);
                 } else if self.provider == "Claude" {
                     note(ui, "공식 CLI의 statusLine에서 5시간·주간 한도를 받습니다. 연결 후 Claude에서 메시지를 보내면 표시됩니다. 계정마다 별도 설정 폴더를 사용하세요.", p.ink);
                     checkbox(ui, &mut self.consent, "이 폴더의 statusLine 연결 허용 (기존 명령은 보존)", 12., p);

@@ -91,17 +91,24 @@ fn overlapping_callers_share_mac_failure_but_windows_retries_in_queue_order() {
         let (release, gate) = mpsc::channel();
         thread::scope(|scope| {
             let leader = scope.spawn(|| {
-                f.accounts.credential(f.id, IDENTITY, None, move |_, _| {
-                    started.send(()).unwrap();
-                    gate.recv_timeout(DEADLINE).unwrap();
-                    Err(Failure::Transport(TransportError::Network(111)))
-                })
+                f.accounts.credential(
+                    f.id,
+                    IDENTITY,
+                    None,
+                    &AtomicBool::new(false),
+                    move |_, _| {
+                        started.send(()).unwrap();
+                        gate.recv_timeout(DEADLINE).unwrap();
+                        Err(Failure::Transport(TransportError::Network(111)))
+                    },
+                )
             });
             begun.recv_timeout(DEADLINE).unwrap();
             let follower = scope.spawn(|| {
-                f.accounts.credential(f.id, IDENTITY, None, |_, _| {
-                    Err(Failure::Transport(TransportError::Network(222)))
-                })
+                f.accounts
+                    .credential(f.id, IDENTITY, None, &AtomicBool::new(false), |_, _| {
+                        Err(Failure::Transport(TransportError::Network(222)))
+                    })
             });
             let deadline = Instant::now() + DEADLINE;
             loop {
@@ -150,12 +157,18 @@ fn a_reconnected_account_outlives_an_old_inflight_exchange() {
         let (release, gate) = mpsc::channel();
         thread::scope(|scope| {
             let job = scope.spawn(|| {
-                f.accounts.credential(f.id, IDENTITY, None, move |_, flag| {
-                    started.send(()).unwrap();
-                    gate.recv_timeout(DEADLINE).unwrap();
-                    assert_eq!(flag.load(Ordering::Acquire), platform == Platform::Mac);
-                    Ok(b"superseded response".to_vec())
-                })
+                f.accounts.credential(
+                    f.id,
+                    IDENTITY,
+                    None,
+                    &AtomicBool::new(false),
+                    move |_, flag| {
+                        started.send(()).unwrap();
+                        gate.recv_timeout(DEADLINE).unwrap();
+                        assert_eq!(flag.load(Ordering::Acquire), platform == Platform::Mac);
+                        Ok(b"superseded response".to_vec())
+                    },
+                )
             });
             begun.recv_timeout(DEADLINE).unwrap();
             f.accounts.invalidate(f.id);

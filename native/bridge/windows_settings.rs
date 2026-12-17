@@ -186,7 +186,7 @@ pub unsafe extern "C" fn qb_windows_connect(
                             path: &req.path,
                         }
                     };
-                    accounts::connect(root, Settings::read(current)?, source, |id| {
+                    accounts::connect(root, Settings::read(current)?, source, None, |id| {
                         let mut name = [0; 37];
                         id.hyphenated().encode_lower(&mut name);
                         if revoke(name.as_ptr().cast()) != 0 {

@@ -2,7 +2,7 @@
 use super::{Decision, Directory, Error, Secret, Sessions};
 use crate::{
     credentials::Platform,
-    provider_http::{self, Failure},
+    provider_http::{self, Failure, TransportError},
     provider_query::{Error as QueryError, Operation, Query},
 };
 use chrono::{DateTime, Utc};
@@ -129,10 +129,16 @@ impl ManagedAccounts {
         id: Uuid,
         identity: &str,
         rejected: Option<&[u8]>,
+        cancel: &AtomicBool,
         exchange: impl FnOnce(&[u8], &AtomicBool) -> Result<Vec<u8>, Failure>,
     ) -> Result<Secret, FetchError> {
         let _admission = self.admit(id);
         let mut state = self.state.lock().unwrap();
+        if cancel.load(Ordering::Acquire) {
+            return Err(FetchError::Provider(Failure::Transport(
+                TransportError::Cancelled,
+            )));
+        }
         let mut store = Directory(&self.directory);
         let (ticket, original) =
             match state
@@ -210,14 +216,15 @@ impl ManagedAccounts {
             let query = Query::new(op, bytes, self.platform, 20.0).map_err(Failure::Query)?;
             run(query, flag, now)
         };
-        let current = self.credential(id, identity, None, |bytes, flag| {
+        let current = self.credential(id, identity, None, cancel, |bytes, flag| {
             request(Operation::Refresh, bytes, flag)
         })?;
         match request(Operation::Codex, &current, cancel) {
             Err(Failure::Query(QueryError::Provider("unauthorized", _))) => {
-                let fresh = self.credential(id, identity, Some(&current), |bytes, flag| {
-                    request(Operation::Refresh, bytes, flag)
-                })?;
+                let fresh =
+                    self.credential(id, identity, Some(&current), cancel, |bytes, flag| {
+                        request(Operation::Refresh, bytes, flag)
+                    })?;
                 request(Operation::Codex, &fresh, cancel).map_err(FetchError::Provider)
             }
             other => other.map_err(FetchError::Provider),

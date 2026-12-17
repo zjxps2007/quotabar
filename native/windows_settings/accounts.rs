@@ -32,6 +32,7 @@ pub fn connect(
     root: &Path,
     mut settings: Settings,
     source: Source<'_>,
+    replacing: Option<&str>,
     revoke: impl FnOnce(Uuid) -> Result<(), Error>,
 ) -> Result<Vec<u8>, Error> {
     let imported;
@@ -62,27 +63,49 @@ pub fn connect(
     };
     let parsed =
         credentials::parse(credential, provider, Platform::Windows).map_err(Error::Credential)?;
-    let existing = settings.connect(
-        provider,
-        parsed.label.clone(),
-        parsed.identity.clone(),
-        path,
-        managed,
-    )?;
-    let id = guid(
-        &settings
+    let (id, existing) = if let Some(target) = replacing {
+        let account = settings
+            .accounts
+            .iter_mut()
+            .find(|account| account.id == target)
+            .ok_or(Error::Usage(
+                "missing_account",
+                "삭제된 계정입니다. 새 계정으로 연결하세요.",
+            ))?;
+        if account.provider != provider || account.identity != parsed.identity {
+            let message = if account.provider == Provider::Gemini
+                && account.identity.starts_with("gemini:credential:")
+            {
+                "새 파일이 기존 Gemini 계정의 로그인 정보인지 확인할 수 없습니다. 갱신한 기존 파일을 사용하거나 새 계정으로 연결하세요."
+            } else {
+                "선택한 계정과 로그인한 계정이 다릅니다. 같은 계정으로 다시 로그인하세요."
+            };
+            return Err(Error::Usage("account_mismatch", message));
+        }
+        account.source_path = Some(path);
+        account.app_managed_login = managed;
+        (guid(target)?, true)
+    } else {
+        let existing = settings.connect(
+            provider,
+            parsed.label.clone(),
+            parsed.identity.clone(),
+            path,
+            managed,
+        )?;
+        let account = settings
             .accounts
             .last()
-            .expect("connect appends the account")
-            .id,
-    )?;
+            .expect("connect appends the account");
+        (guid(&account.id)?, existing)
+    };
     let directory = root.join("Credentials");
+    revoke(id)?;
     let previous = if existing {
         vault::load(&directory, id).map_err(vault_error)?
     } else {
         None
     };
-    revoke(id)?;
     vault::save(&directory, id, credential).map_err(vault_error)?;
     match settings.save(root) {
         Ok(settings) => Ok(settings),
@@ -150,6 +173,7 @@ mod tests {
             &root,
             Settings::default(),
             Source::CodexLogin(login),
+            None,
             |id| {
                 assert!(vault::load(&directory, id).unwrap().is_none());
                 Ok(())
@@ -161,7 +185,37 @@ mod tests {
         settings
             .edit(&id.to_string(), "내 계정", false, false)
             .unwrap();
+        settings
+            .connect(
+                Provider::Codex,
+                "다른 계정".into(),
+                "codex:account:other:user:u".into(),
+                String::new(),
+                true,
+            )
+            .unwrap();
         settings.save(&root).unwrap();
+        let target = id.to_string();
+        let other = br#"{"access_token":"other","account_id":"other","user_id":"u"}"#;
+        let rejected = connect(
+            &root,
+            settings.clone(),
+            Source::CodexLogin(other),
+            Some(&target),
+            |_| panic!("A mismatched login must not revoke the selected account"),
+        );
+        assert!(matches!(rejected, Err(Error::Usage("account_mismatch", _))));
+        let deleted = Uuid::new_v4().to_string();
+        assert!(matches!(
+            connect(
+                &root,
+                settings.clone(),
+                Source::CodexLogin(rotated),
+                Some(&deleted),
+                |_| { panic!("A deleted account must not be recreated") }
+            ),
+            Err(Error::Usage("missing_account", _))
+        ));
         let revoke = |candidate| {
             assert_eq!(candidate, id);
             assert_eq!(
@@ -173,28 +227,90 @@ mod tests {
             &root,
             Settings::load(&root).unwrap(),
             Source::CodexLogin(rotated),
+            Some(&target),
             |id| {
                 revoke(id);
                 Err(Error::Usage("cancelled", "cancelled"))
             },
         );
         assert!(matches!(aborted, Err(Error::Usage("cancelled", _))));
-        let current = connect(&root, settings, Source::CodexLogin(rotated), |id| {
-            revoke(id);
-            Ok(())
-        })
+        let current = connect(
+            &root,
+            settings,
+            Source::CodexLogin(rotated),
+            Some(&target),
+            |id| {
+                revoke(id);
+                Ok(())
+            },
+        )
         .unwrap();
         let state = Settings::read(&current).unwrap();
-        let [account] = state.accounts.as_slice() else {
+        let [account, other_account] = state.accounts.as_slice() else {
             panic!("unexpected account count")
         };
         assert_eq!(account.id, id.to_string());
+        assert_eq!(other_account.name, "다른 계정");
         assert_eq!(account.name, "내 계정");
         assert!(account.app_managed_login && !account.enabled && !account.show_in_tray);
         assert_eq!(account.source_path.as_deref(), Some(""));
         assert_eq!(
             vault::load(&directory, id).unwrap().unwrap().as_slice(),
             rotated
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn importing_a_new_gemini_file_only_updates_the_selected_identity() {
+        let root = std::env::temp_dir().join(format!("quotabar-gemini-relogin-{}", Uuid::new_v4()));
+        crate::files::ensure_private_directory(&root).unwrap();
+        let old_path = root.join("old.json");
+        let new_path = root.join("new.json");
+        let old = br#"{"access_token":"old","email":"mine@example.test"}"#;
+        let new = br#"{"access_token":"new","email":"mine@example.test"}"#;
+        let other = br#"{"access_token":"other","email":"other@example.test"}"#;
+        fs::write(&old_path, old).unwrap();
+        let source = |path| Source::File {
+            provider: Provider::Gemini,
+            path,
+        };
+        let saved = connect(
+            &root,
+            Settings::default(),
+            source(old_path.to_str().unwrap()),
+            None,
+            |_| Ok(()),
+        )
+        .unwrap();
+        let settings = Settings::read(&saved).unwrap();
+        let target = &settings.accounts[0].id;
+        let id = guid(target).unwrap();
+        let directory = root.join("Credentials");
+        fs::write(&new_path, other).unwrap();
+        let file = source(new_path.to_str().unwrap());
+        let attempt = connect(&root, settings.clone(), file, Some(target), |_| Ok(()));
+        assert!(matches!(attempt, Err(Error::Usage("account_mismatch", _))));
+        assert_eq!(
+            vault::load(&directory, id).unwrap().unwrap().as_slice(),
+            old
+        );
+        fs::write(&new_path, new).unwrap();
+        let saved = connect(
+            &root,
+            settings.clone(),
+            source(new_path.to_str().unwrap()),
+            Some(target),
+            |_| Ok(()),
+        )
+        .unwrap();
+        let next = Settings::read(&saved).unwrap();
+        assert_eq!(next.accounts.len(), 1);
+        assert_eq!(&next.accounts[0].id, target);
+        assert_eq!(next.accounts[0].source_path.as_deref(), new_path.to_str());
+        assert_eq!(
+            vault::load(&directory, id).unwrap().unwrap().as_slice(),
+            new
         );
         fs::remove_dir_all(root).unwrap();
     }

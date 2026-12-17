@@ -364,18 +364,29 @@ fn imported_and_managed_accounts_share_identity_and_rollback_credentials_on_fail
         store.execute(&store.path, managed(state, &wrong), ROTATED),
         Err(Error::WrongAccount)
     ));
+    let other =
+        br#"{"access_token":"other","refresh_token":"stay","account_id":"other","user_id":"u"}"#;
+    assert!(matches!(
+        store.execute(&store.path, managed(state, account), other),
+        Err(Error::WrongAccount)
+    ));
     assert!(matches!(
         store.execute(&store.root, managed(state, account), ROTATED),
         Err(Error::Io(_))
     ));
     assert_eq!(read().as_deref(), Some(LOGIN));
+    let mut paused = state.clone();
+    paused["accounts"][0]["enabled"] = json!(false);
     let next = store
-        .execute(&store.path, managed(state, account), ROTATED)
+        .execute(&store.path, managed(&paused, account), ROTATED)
         .unwrap();
     let state = &next["settings"];
     let account = &state["accounts"][0];
     assert_eq!(account["sourcePath"], "");
     assert_eq!(account["name"], "New alias");
+    assert_eq!(account["id"], ACCOUNT.to_ascii_uppercase());
+    assert_eq!(account["enabled"], false);
+    assert_eq!(account["showInMenuBar"], false);
     assert_eq!(account["appManagedLogin"], true);
     assert_eq!(read().as_deref(), Some(ROTATED));
     let removal = json!({"remove":{"id":ACCOUNT,"deleteCredential":true}});
@@ -395,6 +406,51 @@ fn imported_and_managed_accounts_share_identity_and_rollback_credentials_on_fail
             .is_err()
     );
     assert_eq!(fs::read_dir(&store.vault).unwrap().count(), 0);
+}
+
+#[test]
+fn targeted_gemini_import_preserves_the_card_and_rejects_unverified_identity() {
+    let store = Store::new();
+    let source = store.root.join("gemini.json");
+    let mut state = legacy();
+    state["accounts"][0]["provider"] = json!("gemini");
+    state["accounts"][0]["identity"] = json!("gemini:email:mine@example.test");
+    let id = Uuid::parse_str(ACCOUNT).unwrap();
+    let old = br#"{"access_token":"old","email":"mine@example.test"}"#;
+    let new = br#"{"access_token":"new","email":"mine@example.test"}"#;
+    vault::save(&store.vault, id, old).unwrap();
+    let edit = || json!({"importLogin":{"provider":"gemini","path":source,"alias":"New alias","replacing":ACCOUNT}});
+    fs::write(
+        &source,
+        br#"{"access_token":"other","email":"other@example.test"}"#,
+    )
+    .unwrap();
+    assert!(matches!(
+        store.edit(&state, edit()),
+        Err(Error::WrongAccount)
+    ));
+    let mut opaque = state.clone();
+    opaque["accounts"][0]["identity"] = json!("gemini:credential:legacy");
+    assert!(matches!(
+        store.edit(&opaque, edit()),
+        Err(Error::UnverifiedGemini)
+    ));
+    assert_eq!(
+        vault::load(&store.vault, id).unwrap().unwrap().as_slice(),
+        old
+    );
+
+    fs::write(&source, new).unwrap();
+    let result = store.edit(&state, edit()).unwrap();
+    let mut expected = state["accounts"][0].clone();
+    expected["id"] = json!(ACCOUNT.to_ascii_uppercase());
+    expected["sourcePath"] = json!(source);
+    expected["appManagedLogin"] = json!(false);
+    assert_eq!(result["settings"]["accounts"], json!([expected]));
+    assert_eq!(
+        vault::load(&store.vault, id).unwrap().unwrap().as_slice(),
+        new
+    );
 }
 
 #[test]

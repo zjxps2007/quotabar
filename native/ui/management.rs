@@ -215,6 +215,11 @@ impl Dashboard {
     ) {
         ui.set_width(ui.available_width());
         let tint = p.tint(a.provider);
+        let relogin = match a.provider {
+            "Claude" => "로그인 안내…",
+            "Gemini" => "로그인 파일 갱신…",
+            _ => "다시 로그인…",
+        };
         let status = if !a.enabled {
             "일시 정지"
         } else if a.loading {
@@ -444,18 +449,13 @@ impl Dashboard {
                         }
                     });
                     #[cfg(target_os = "macos")]
-                    if a.provider == "Codex" {
-                        let login = if a.managed {
-                            "다시 로그인…"
-                        } else {
-                            "앱에서 로그인…"
-                        };
+                    {
                         if ui
-                            .add_enabled_ui(!self.state.demo, |ui| small_button(ui, login, p))
+                            .add_enabled_ui(!self.state.demo, |ui| small_button(ui, relogin, p))
                             .inner
                             .clicked()
                         {
-                            self.open_connect("Codex", Some(a));
+                            self.open_connect(a.provider, Some(a));
                         }
                     }
                 });
@@ -515,6 +515,13 @@ impl Dashboard {
         {
             ui.add_space(16.);
             let actions = ui.horizontal_wrapped(|ui| {
+                if ui
+                    .add_enabled_ui(!self.state.demo, |ui| action(ui, relogin, false, p))
+                    .inner
+                    .clicked()
+                {
+                    self.open_connect(a.provider, Some(a));
+                }
                 if ui
                     .add_enabled_ui(a.enabled && !a.loading, |ui| {
                         action(ui, "새로고침", false, p)

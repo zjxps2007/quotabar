@@ -28,6 +28,7 @@ pub enum Error {
     Import(io::Error),
     Credential(credentials::Error),
     WrongAccount,
+    UnverifiedGemini,
     MissingRefresh,
     Unavailable,
     Vault,
@@ -259,6 +260,32 @@ impl Settings {
             self.accounts.len() - 1
         }
     }
+
+    fn replace_login(
+        &mut self,
+        id: AccountId,
+        provider: Provider,
+        identity: &str,
+        source_path: &str,
+        managed: bool,
+    ) -> Result<usize, Error> {
+        let i = self.index(id).ok_or(Error::WrongAccount)?;
+        let account = &mut self.accounts[i];
+        if account.provider != provider || !same_identity(&account.identity, identity) {
+            return Err(
+                if account.provider == Provider::Gemini
+                    && account.identity.starts_with("gemini:credential:")
+                {
+                    Error::UnverifiedGemini
+                } else {
+                    Error::WrongAccount
+                },
+            );
+        }
+        account.source_path = source_path.to_owned();
+        account.app_managed_login = Some(managed);
+        Ok(i)
+    }
 }
 fn same_identity(a: &str, b: &str) -> bool {
     a == b || a.nfc().eq(b.nfc())
@@ -304,6 +331,7 @@ pub(crate) enum Edit {
         provider: Provider,
         path: String,
         alias: String,
+        replacing: Option<AccountId>,
     },
     ManagedLogin {
         alias: String,
@@ -394,6 +422,7 @@ pub(crate) fn apply(
     path: &Path,
     directory: Option<&Path>,
     credential: &[u8],
+    before_replace: impl FnOnce(AccountId),
 ) -> Result<Reply, Error> {
     let mut index = None;
     let mut vault_change = None;
@@ -438,6 +467,7 @@ pub(crate) fn apply(
             provider,
             path: source,
             alias,
+            replacing,
         } => {
             let file = fs::File::open(&source).map_err(Error::Import)?;
             if file.metadata().map_err(Error::Import)?.len() > vault::MAX_SIZE as u64 {
@@ -452,7 +482,12 @@ pub(crate) fn apply(
             })?);
             let parsed = credentials::parse(&imported, provider, Platform::Mac)
                 .map_err(Error::Credential)?;
-            let i = settings.connect(provider, &parsed, &alias, &source, false);
+            let i = match replacing {
+                Some(id) => {
+                    settings.replace_login(id, provider, &parsed.identity, &source, false)?
+                }
+                None => settings.connect(provider, &parsed, &alias, &source, false),
+            };
             index = Some(i);
             vault_change = Some((settings.accounts[i].id, Some(imported.as_slice())));
             true
@@ -462,12 +497,19 @@ pub(crate) fn apply(
             if parsed.refresh_token.is_none() {
                 return Err(Error::MissingRefresh);
             }
-            if let Some(t) = target
-                && (settings.index(t.id).is_none() || !same_identity(&t.identity, &parsed.identity))
-            {
-                return Err(Error::WrongAccount);
-            }
-            let i = settings.connect(Provider::Codex, &parsed, &alias, "", true);
+            let i = if let Some(t) = target {
+                if !same_identity(&t.identity, &parsed.identity) {
+                    return Err(Error::WrongAccount);
+                }
+                let index =
+                    settings.replace_login(t.id, Provider::Codex, &parsed.identity, "", true)?;
+                if !alias.is_empty() {
+                    settings.accounts[index].name = alias;
+                }
+                index
+            } else {
+                settings.connect(Provider::Codex, &parsed, &alias, "", true)
+            };
             index = Some(i);
             vault_change = Some((settings.accounts[i].id, Some(credential)));
             true
@@ -557,7 +599,12 @@ pub(crate) fn apply(
             Storage::Unavailable => return Err(Error::Unavailable),
             Storage::Memory => (),
             Storage::Disk => match vault_change {
-                Some((id, data)) => save_credential(&settings, path, directory, id, data)?,
+                Some((id, data)) => {
+                    if data.is_some() {
+                        before_replace(id);
+                    }
+                    save_credential(&settings, path, directory, id, data)?;
+                }
                 None => settings.save(path)?,
             },
         }
@@ -593,7 +640,7 @@ pub fn run(
             settings,
             edit,
             storage,
-        } => apply(settings, edit, storage, path, directory, credential)?,
+        } => apply(settings, edit, storage, path, directory, credential, |_| {})?,
     };
     Ok(serde_json::to_vec(&reply)?)
 }

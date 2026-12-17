@@ -187,7 +187,7 @@ fn code(error: Error) -> i32 {
         Error::Json => -20,
         Error::Claude(e) => e.status(),
         Error::Unavailable => -21,
-        Error::WrongAccount => -22,
+        Error::WrongAccount | Error::UnverifiedGemini => -22,
         Error::MissingRefresh => -23,
         Error::Vault => -24,
         Error::LargeImport => -25,

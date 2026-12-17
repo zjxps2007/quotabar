@@ -599,15 +599,25 @@ impl App {
             "remove" => s.remove(&id(p)?)?,
             "cancel-login" => s.cancel_login(),
             "login" => {
-                s.login(r.clone())?;
+                s.login(r.clone(), None)?;
+                immediate = false;
+            }
+            "relogin" => {
+                s.login(r.clone(), Some(id(p)?))?;
                 immediate = false;
             }
             "import" => {
                 let provider =
                     serde_json::from_value(json!(text(&p["provider"])?.to_ascii_lowercase()))
                         .map_err(|_| errors::UNKNOWN)?;
-                s.import(provider, &text(&p["path"])?, r.clone())?;
-                immediate = false;
+                let replacing = p.get("replacing").map(id).transpose()?;
+                immediate = replacing.is_some();
+                s.import(
+                    provider,
+                    &text(&p["path"])?,
+                    replacing.as_deref(),
+                    (!immediate).then(|| r.clone()),
+                )?;
             }
             "claude" => {
                 s.connect_claude(

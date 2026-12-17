@@ -104,7 +104,7 @@ impl Fetch {
 
 enum Event {
     Fetched(Job, Result<Value>),
-    LoggedIn(Reply, Result<Zeroizing<Vec<u8>>>),
+    LoggedIn(Reply, Option<String>, Result<Zeroizing<Vec<u8>>>),
     Scanned(usage::Scanner, Result<Value>),
 }
 #[derive(Clone)]
@@ -237,23 +237,38 @@ impl Store {
         }
         Ok(())
     }
-    fn connect(&mut self, source: accounts::Source<'_>) -> Result<String> {
+    fn connect(&mut self, source: accounts::Source<'_>, replacing: Option<&str>) -> Result<String> {
         let root = self.root.clone();
-        let saved = accounts::connect(&root, self.settings.clone(), source, |id| {
-            self.sessions.invalidate(id);
+        let saved = accounts::connect(&root, self.settings.clone(), source, replacing, |id| {
             self.cancel(&id.to_string());
+            self.sessions.invalidate(id);
             Ok(())
         })
         .map_err(errors::settings)?;
         self.settings = Settings::read(&saved).map_err(errors::settings)?;
-        let id = self.settings.accounts.last().unwrap().id.clone();
+        let id = replacing
+            .map(str::to_owned)
+            .unwrap_or_else(|| self.settings.accounts.last().unwrap().id.clone());
         self.errors.remove(&id);
-        self.message = Some("계정을 연결했습니다.".into());
+        self.message = Some(
+            if replacing.is_some() {
+                "기존 계정의 로그인 정보를 갱신했습니다."
+            } else {
+                "계정을 연결했습니다."
+            }
+            .into(),
+        );
         Ok(id)
     }
-    pub fn import(&mut self, provider: Provider, path: &str, reply: Reply) -> Result<()> {
-        let id = self.connect(accounts::Source::File { provider, path })?;
-        self.refresh(Some(&id), Some(reply), false);
+    pub fn import(
+        &mut self,
+        provider: Provider,
+        path: &str,
+        replacing: Option<&str>,
+        reply: Option<Reply>,
+    ) -> Result<()> {
+        let id = self.connect(accounts::Source::File { provider, path }, replacing)?;
+        self.refresh(Some(&id), reply, false);
         Ok(())
     }
     pub fn connect_claude(
@@ -433,12 +448,21 @@ impl Store {
     pub fn logging_in(&self) -> bool {
         self.login_cancel.is_some()
     }
-    pub fn login(&mut self, reply: Reply) -> Result<()> {
+    pub fn login(&mut self, reply: Reply, replacing: Option<String>) -> Result<()> {
         if self.paused {
             return Err("업데이트 설치 준비가 끝난 뒤 다시 시도하세요.".into());
         }
         if self.logging_in() {
             return Err("진행 중인 로그인을 완료하거나 취소하세요.".into());
+        }
+        if let Some(id) = &replacing
+            && !self
+                .settings
+                .accounts
+                .iter()
+                .any(|a| &a.id == id && a.provider == Provider::Codex)
+        {
+            return Err("연결된 Codex 계정을 찾지 못했습니다.".into());
         }
         let dir = self.root.join("Login");
         let home = self.paths.home.clone();
@@ -454,7 +478,7 @@ impl Store {
                     windows_login::login(&exe, &dir, &[], Some(Duration::from_secs(300)), &token)
                         .map_err(errors::login)
                 });
-            out.send(Event::LoggedIn(reply, result));
+            out.send(Event::LoggedIn(reply, replacing, result));
         });
         Ok(())
     }
@@ -536,7 +560,7 @@ impl Store {
                     self.finish(job, result);
                     self.start_jobs();
                 }
-                Event::LoggedIn(r, result) => {
+                Event::LoggedIn(r, replacing, result) => {
                     let cancelled = self.quitting
                         || self
                             .login_cancel
@@ -546,10 +570,15 @@ impl Store {
                         if cancelled {
                             Err(errors::CANCELLED.into())
                         } else {
-                            self.connect(accounts::Source::CodexLogin(&bytes))
+                            self.connect(accounts::Source::CodexLogin(&bytes), replacing.as_deref())
                         }
                     });
                     match result {
+                        Ok(id) if replacing.is_some() => {
+                            self.login_cancel = None;
+                            self.refresh(Some(&id), None, false);
+                            self.replies.push((r, Ok(())));
+                        }
                         Ok(id) => self.refresh(Some(&id), Some(r), true),
                         Err(e) => {
                             self.login_cancel = None;

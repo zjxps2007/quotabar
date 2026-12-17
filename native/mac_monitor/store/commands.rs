@@ -74,6 +74,7 @@ enum Command {
         provider: Provider,
         path: String,
         alias: String,
+        replacing: Option<AccountId>,
     },
     CodexLogin {
         id: AccountId,
@@ -110,6 +111,10 @@ impl Store {
             &path,
             Some(self.sessions.vault_directory()),
             secret,
+            |id| {
+                self.cancel(id);
+                self.sessions.invalidate(id.0);
+            },
         )
         .map_err(|e| errors::message(e, &path, import.as_ref()))?;
         let row = result.index.map(|i| result.settings.accounts[i].clone());
@@ -132,7 +137,13 @@ impl Store {
         }
     }
 
-    fn connect(&self, provider: Provider, path: &str, alias: &str) -> Result<(), String> {
+    fn connect(
+        &self,
+        provider: Provider,
+        path: &str,
+        alias: &str,
+        replacing: Option<AccountId>,
+    ) -> Result<(), String> {
         if self.demo {
             return Err(
                 "미리보기에서는 계정을 저장하지 않습니다. 실제 앱을 열어 연결하세요.".into(),
@@ -144,6 +155,9 @@ impl Store {
         let path = mac_connection::canonical(trimmed(path));
         let alias = trimmed(alias).to_owned();
         let edit = if provider == Provider::Claude {
+            if replacing.is_some() {
+                return Err("Claude Code의 연결된 설정 폴더에서 로그인하세요.".into());
+            }
             let helper = NSBundle::mainBundle()
                 .executableURL()
                 .and_then(|url| url.path())
@@ -159,14 +173,14 @@ impl Store {
                 provider,
                 path,
                 alias,
+                replacing,
             }
         };
         if let (_, Some(row)) = self.change(edit, &[])? {
-            if provider != Provider::Claude {
-                self.sessions.invalidate(row.id.0);
+            if provider == Provider::Claude {
+                self.cancel(row.id);
             }
-            self.cancel(row.id);
-            self.refresh(row.id);
+            self.refresh_connection(row.id);
         }
         Ok(())
     }
@@ -190,15 +204,17 @@ impl Store {
         }
         let alias = trimmed(alias).to_owned();
         if let (_, Some(row)) = self.change(Edit::ManagedLogin { alias, target }, data)? {
-            self.sessions.invalidate(row.id.0);
-            self.cancel(row.id);
-            let mut s = self.state.borrow_mut();
-            s.errors.remove(&row.id.0);
-            s.notes.remove(&row.id.0);
-            drop(s);
-            self.refresh(row.id);
+            self.refresh_connection(row.id);
         }
         Ok(())
+    }
+
+    fn refresh_connection(&self, id: AccountId) {
+        let mut state = self.state.borrow_mut();
+        state.errors.remove(&id.0);
+        state.notes.remove(&id.0);
+        drop(state);
+        self.refresh(id);
     }
 
     fn remove(&self, row: Account) -> Result<(), String> {
@@ -343,7 +359,8 @@ impl Store {
                 provider,
                 path,
                 alias,
-            } => self.reply(id, self.connect(provider, &path, &alias)),
+                replacing,
+            } => self.reply(id, self.connect(provider, &path, &alias, replacing)),
             CodexLogin {
                 id,
                 data,

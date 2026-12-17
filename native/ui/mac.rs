@@ -422,7 +422,10 @@ impl Connect {
                 if let Some(a) = self.login.take() {
                     a.close(false);
                 }
-                let mut request = json!({"data":STANDARD.encode(&*bytes),"alias":self.alias});
+                let mut request = json!({
+                    "data": STANDARD.encode(&*bytes),
+                    "alias": if self.replacing.is_some() { "" } else { self.alias.as_str() }
+                });
                 if let Some(id) = &self.replacing {
                     request["replacing"] = json!(id);
                 }
