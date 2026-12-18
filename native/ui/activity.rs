@@ -697,21 +697,23 @@ fn calendar_label(ui: &Ui, at: Pos2, align: Align2, text: &str, size: f32, color
 fn windows_activity_tooltip(response: &Response, p: Palette, content: impl FnOnce(&mut Ui)) {
     let ctx = &response.ctx;
     let id = response.id.with("activity tooltip");
-    if !(response.hovered() || response.has_focus() || response.clicked()) {
+    // Reading a pointer click also locks the context, so read it before data_mut.
+    let clicked = response.clicked();
+    if !(clicked || response.hovered() || response.has_focus()) {
         ctx.data_mut(|data| data.remove::<f64>(id));
         return;
     }
     let now = ctx.input(|i| i.time);
     let entered = ctx.data_mut(|data| {
         let start = data.get_temp_mut_or_insert_with(id, || now);
-        if response.clicked() {
+        if clicked {
             *start = now;
         }
         *start
     });
     // The calendar overrides WPF's ordinary one-second tooltip delay. A tooltip
     // opens immediately on a click or while moving between visible tooltips.
-    let delay = if response.clicked()
+    let delay = if clicked
         || response.has_focus()
         || Tooltip::seconds_since_last_tooltip(ctx) < ctx.style().interaction.tooltip_grace_time
     {
@@ -889,4 +891,52 @@ fn sorted(models: &Models) -> Vec<(&String, &Tokens)> {
     let mut rows: Vec<_> = models.iter().collect();
     rows.sort_by_key(|(_, c)| std::cmp::Reverse(c.total()));
     rows
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn activity_tooltip_opens_on_primary_click() {
+        let ctx = Context::default();
+        let palette = Palette::new(&ctx, "light");
+        let cell = Rect::from_center_size(pos2(60., 60.), vec2(12., 12.));
+        let button = |pressed| Event::PointerButton {
+            pos: cell.center(),
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let mut time = 1.;
+        let mut frame = |events| {
+            let mut clicked = false;
+            let mut tooltip_opened = false;
+            time += 0.016;
+            let input = RawInput {
+                time: Some(time),
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                CentralPanel::default().show(ctx, |ui| {
+                    let response = ui.interact(cell, ui.id().with("activity day"), Sense::click());
+                    clicked = response.clicked();
+                    windows_activity_tooltip(&response, palette, |ui| {
+                        ui.label("Daily usage");
+                        tooltip_opened = true;
+                    });
+                });
+            });
+            (clicked, tooltip_opened)
+        };
+
+        frame(vec![]);
+        assert_eq!(
+            frame(vec![Event::PointerMoved(cell.center())]),
+            (false, false)
+        );
+        frame(vec![button(true)]);
+        assert_eq!(frame(vec![button(false)]), (true, true));
+    }
 }
