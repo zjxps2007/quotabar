@@ -203,4 +203,54 @@ mod tests {
             Some(Error::Schema)
         );
     }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn native_macos_cli_returns_usage_for_the_current_session() {
+        use std::{fs, path::Path, process::Command, sync::atomic::AtomicBool};
+
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join(format!("antigravity-test-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&fixture).unwrap();
+        let source = fixture.join("mock.c");
+        let cli = fixture.join("agy");
+        let json = String::from_utf8(report(json!([
+            {"name":"Fixture","buckets":[{"id":"short","window":"5h","remaining_fraction":0.72}]}
+        ])))
+        .unwrap();
+        let output = serde_json::to_string(&json).unwrap();
+        let program = format!(
+            r#"
+#include <stdio.h>
+#include <string.h>
+int main(int argc, char **argv) {{
+    if (argc == 2 && strcmp(argv[1], "--version") == 0) return puts("1.5.22") < 0;
+    if (argc == 3 && strcmp(argv[1], "usage") == 0 && strcmp(argv[2], "--json") == 0)
+        return puts({output}) < 0;
+    return 2;
+}}
+"#,
+        );
+        fs::write(&source, program).unwrap();
+        let built = Command::new("/usr/bin/cc")
+            .arg(&source)
+            .arg("-o")
+            .arg(&cli)
+            .output()
+            .unwrap();
+        assert!(
+            built.status.success(),
+            "{}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        let result = fetch(&cli, &AtomicBool::new(false));
+        fs::remove_file(cli).unwrap();
+        fs::remove_file(source).unwrap();
+        fs::remove_dir(fixture).unwrap();
+        let windows = result.unwrap();
+        assert_eq!(windows.len(), 1);
+        assert_eq!(windows[0].id, "short");
+        assert_eq!(windows[0].remaining, Some(72.));
+    }
 }

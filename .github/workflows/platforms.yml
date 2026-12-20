@@ -187,7 +187,7 @@ jobs:
           & $test --compare-visible-dashboards $old $new (Join-Path $comparison 'composed') 'target/release/examples/capture-window.exe'
           $visibleResult = $LASTEXITCODE
           if ($visibleResult -notin 0,1) { exit $visibleResult }
-          python scripts/ui_comparison.py (Join-Path $comparison 'composed/result.json') --expected-count 28 --output (Join-Path $comparison 'composed/appearance-check.json')
+          python scripts/ui_comparison.py (Join-Path $comparison 'composed/result.json') --expected-count 26 --output (Join-Path $comparison 'composed/appearance-check.json')
           $visibleAppearanceResult = $LASTEXITCODE
           # An unattended session can have no active display. Allow the isolated WPF
           # reference to rasterize its Visual into a RenderTargetBitmap in that case.

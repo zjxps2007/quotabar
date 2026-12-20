@@ -75,6 +75,62 @@ def extract_snapshot(data, destination):
             path.symlink_to(name, target_is_directory=target.is_dir())
 
 
+def adapt_provider_comparisons(root):
+    # The archived apps still offer Gemini. Exercise shared connection flows on
+    # both apps and check each app's actual provider list and keyboard selection.
+    def update(name, *changes):
+        path = root / name
+        text = path.read_text(encoding="utf-8")
+        for original, replacement in changes:
+            if text.count(original) != 1:
+                raise ValueError(f"Unexpected archived provider fixture in {name}: {original!r}")
+            text = text.replace(original, replacement, 1)
+        path.write_text(text, encoding="utf-8")
+
+    update("macos/scripts/compare_monitor.py",
+           ('("codex", "gemini")[index % 2]', '"codex"'))
+    update("macos/scripts/monitor_providers.py",
+           ('        ("gemini", gemini, GEMINI, [40, 90, 100], UNSUPPORTED),\n', ''),
+           ('                        "assist 200", "gemini 200", "assist 200", "gemini 403", "assist 200", "gemini 200",\n', ''))
+    update("macos/scripts/dashboard_actions.py",
+           ('            for previous, provider in (("전체 Provider", "Gemini"), ("Gemini", "전체 Provider")):',
+            '            third_provider = "Antigravity" if executable == dashboard.APP else "Gemini"\n'
+            '            for previous, provider in (("전체 Provider", "Claude"), ("Claude", "전체 Provider")):'),
+           ('selection["choices"] != ["전체 Provider", "Codex", "Claude", "Gemini"]',
+            'selection["choices"] != ["전체 Provider", "Codex", "Claude", third_provider]'),
+           ('                observed.append({"providerFilter": selection})',
+            '                observed.append({"providerFilter": {**selection, "choices": selection["choices"][:-1]}})'),
+           ('                ("Gemini", "gemini", Path.home() / ".gemini" / "oauth_creds.json"),\n', ''),
+           ('                if provider == "gemini":\n                    help_text["connectionFields"] = controls.request("editableFields")',
+            '                help_text["connectionFields"] = controls.request("editableFields")'),
+           ('            controls.request("press", "Gemini")\n            alias_hint',
+            '            controls.request("press", "파일 가져오기")\n            alias_hint'),
+           ('edited != {"provider": "gemini",', 'edited != {"provider": "codex",'),
+           ('            for name in ("Claude", "Gemini"):', '            for name in ("Claude",):'),
+           ('        for route in (*dashboard.ROUTES, "remove", "message",',
+            '        common_routes = tuple(route for route in dashboard.ROUTES if route != "connect-gemini")\n'
+            '        for route in (*common_routes, "remove", "message",'),
+           ('comparison_errors(results["comparisons"], 70,', 'comparison_errors(results["comparisons"], 68,'))
+
+    actions = root / "windows/tests/QuotaBar.Tests/DashboardActions.cs"
+    if actions.is_file():
+        update("windows/tests/QuotaBar.Tests/DashboardActions.cs",
+               ('                TypeKey(provider, "g"); // Typing G selects Gemini.\n'
+                '                ExpectProviderControl("Gemini Code Assist의 현재 지원 대상 조직 계정만 연결할 수 있습니다. 개인용 종료 및 서버 정책에 따라 조회가 거절될 수 있습니다.", "Gemini after typing G");',
+                '                TypeKey(provider, side == "candidate" ? "a" : "g");\n'
+                '                if (side == "candidate")\n'
+                '                    ExpectProviderControl("CLI 1.5.22 이상이 필요합니다. 현재 CLI 세션의 모델별 잔여 한도와 초기화 시각을 읽습니다.", "Antigravity after typing A");\n'
+                '                else\n'
+                '                    ExpectProviderControl("Gemini Code Assist의 현재 지원 대상 조직 계정만 연결할 수 있습니다. 개인용 종료 및 서버 정책에 따라 조회가 거절될 수 있습니다.", "Gemini after typing G");'))
+        update("windows/tests/QuotaBar.Tests/DashboardVisible.cs",
+               ('                        provider.SetFocus();\n'
+                '                        TypeKey(provider, "{DOWN}");\n'
+                '                        Wait(() => dialog.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty,\n'
+                '                            "Gemini Code Assist의 현재 지원 대상 조직 계정만 연결할 수 있습니다. 개인용 종료 및 서버 정책에 따라 조회가 거절될 수 있습니다.")), "Gemini 설명");\n'
+                '                        Save(owned, "connect-gemini");\n', ''),
+               ('            const int expectedPairs = 28;', '            const int expectedPairs = 26;'))
+
+
 def prepare(destination=None):
     metadata = json.loads((ROOT / "shared/legacy-validation.json").read_bytes())
     revision = git("rev-parse", "HEAD").decode().strip()
@@ -152,6 +208,7 @@ def prepare(destination=None):
         raise ValueError("Unexpected archived reference builder")
     text = text.replace(anchor, '    (work / "NOTICE").write_bytes((dashboard.ROOT / "NOTICE").read_bytes())\n    (work / "shared/version.json").write_bytes((dashboard.ROOT / "shared/version.json").read_bytes())\n' + anchor)
     comparison.write_text(text, encoding="utf-8")
+    adapt_provider_comparisons(destination)
     # Preserve the signed helper/tamper cases. The three resident scenarios now
     # exercise actual discovery, download, restart and rollback with no .sig file.
     integration = destination / "windows/tests/QuotaBar.Tests/UpdateIntegration.cs"
