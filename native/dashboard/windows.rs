@@ -1,88 +1,27 @@
 use super::{MAX_FRAME, read_frame, write_frame};
-use crate::files::{invalid, wide};
+use crate::{
+    files::{invalid, wide},
+    windows_process::{Attributes, check, kill_on_close_job, own, pipe},
+};
 use std::{
     fs::File,
     io,
-    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    os::windows::io::{AsRawHandle, OwnedHandle},
     path::Path,
-    ptr::{null, null_mut},
+    ptr::null,
     sync::{Arc, Mutex, mpsc},
     thread,
 };
 use windows_sys::Win32::{
-    Foundation::{HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT},
-    System::{JobObjects::*, Pipes::CreatePipe, Threading::*},
+    Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT},
+    System::{JobObjects::TerminateJobObject, Threading::*},
 };
 
 pub mod host;
 
 const CLOSE: &[u8] = br#"{"version":1,"type":"close","requestId":null,"payload":true}"#;
-fn check(ok: i32) -> io::Result<()> {
-    if ok != 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
-    }
-}
-fn own(raw: HANDLE) -> io::Result<OwnedHandle> {
-    if raw.is_null() {
-        Err(io::Error::last_os_error())
-    } else {
-        Ok(unsafe { OwnedHandle::from_raw_handle(raw) })
-    }
-}
-fn pipe() -> io::Result<(OwnedHandle, OwnedHandle)> {
-    let (mut r, mut w) = (null_mut(), null_mut());
-    unsafe {
-        check(CreatePipe(&mut r, &mut w, null(), 0))?;
-        Ok((own(r)?, own(w)?))
-    }
-}
 fn manual_event() -> io::Result<OwnedHandle> {
     own(unsafe { CreateEventW(null(), 1, 0, null()) })
-}
-
-struct Attributes(Vec<usize>);
-impl Attributes {
-    fn new() -> io::Result<Self> {
-        let mut bytes = 0;
-        unsafe {
-            InitializeProcThreadAttributeList(null_mut(), 2, 0, &mut bytes);
-        }
-        if bytes == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let mut storage = vec![0_usize; bytes.div_ceil(size_of::<usize>())];
-        unsafe {
-            check(InitializeProcThreadAttributeList(
-                storage.as_mut_ptr().cast(),
-                2,
-                0,
-                &mut bytes,
-            ))?;
-        }
-        Ok(Self(storage))
-    }
-    fn set(&mut self, key: u32, handles: &[HANDLE]) -> io::Result<()> {
-        unsafe {
-            check(UpdateProcThreadAttribute(
-                self.0.as_mut_ptr().cast(),
-                0,
-                key as usize,
-                handles.as_ptr().cast(),
-                size_of_val(handles),
-                null_mut(),
-                null(),
-            ))
-        }
-    }
-}
-impl Drop for Attributes {
-    fn drop(&mut self) {
-        unsafe {
-            DeleteProcThreadAttributeList(self.0.as_mut_ptr().cast());
-        }
-    }
 }
 
 struct Process {
@@ -97,32 +36,11 @@ impl Process {
         let (child_input, write_to_child) = pipe()?;
         let (read_from_child, child_output) = pipe()?;
         let children = [child_input.as_raw_handle(), child_output.as_raw_handle()];
-        for &handle in &children {
-            unsafe {
-                check(SetHandleInformation(
-                    handle,
-                    HANDLE_FLAG_INHERIT,
-                    HANDLE_FLAG_INHERIT,
-                ))?;
-            }
-        }
-        let job = own(unsafe { CreateJobObjectW(null(), null()) })?;
-        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        unsafe {
-            check(SetInformationJobObject(
-                job.as_raw_handle(),
-                JobObjectExtendedLimitInformation,
-                (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
-                size_of_val(&limits) as u32,
-            ))?;
-        }
+        let job = kill_on_close_job()?;
         // Assign the job in CreateProcess itself. Even a crash in the next
         // instruction cannot leave an unowned Dashboard running.
         let jobs = [job.as_raw_handle()];
-        let mut attributes = Attributes::new()?;
-        attributes.set(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &children)?;
-        attributes.set(PROC_THREAD_ATTRIBUTE_JOB_LIST, &jobs)?;
+        let mut attributes = Attributes::for_job(&children, &jobs)?;
         let exe = wide(exe)?;
         let mut command = vec![34u16];
         command.extend_from_slice(&exe[..exe.len() - 1]);
@@ -148,7 +66,7 @@ impl Process {
         let ready = manual_event()?;
         let closing = manual_event()?;
         let mut startup = STARTUPINFOEXW {
-            lpAttributeList: attributes.0.as_mut_ptr().cast(),
+            lpAttributeList: attributes.as_mut_ptr(),
             ..Default::default()
         };
         startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;

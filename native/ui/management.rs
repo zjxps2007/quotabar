@@ -9,7 +9,7 @@ use crate::account_text::AccountField;
 use crate::account_text::{contains_query, email_matches_alias};
 
 fn provider_filter(ui: &mut Ui, filter: &mut String, width: f32) {
-    let providers = ["전체 Provider", "Codex", "Claude", "Gemini"];
+    let providers = ["전체 Provider", "Codex", "Claude", "Antigravity"];
     let selected = providers
         .iter()
         .position(|s| *s == filter.as_str())
@@ -152,7 +152,7 @@ impl Dashboard {
                 caption(
                     ui,
                     if empty {
-                        "오른쪽 위의 계정 연결에서 Codex, Claude, Gemini를 추가하세요."
+                        "오른쪽 위의 계정 연결에서 Codex, Claude, Antigravity를 추가하세요."
                     } else {
                         "다른 검색어나 Provider를 선택하세요."
                     },
@@ -218,6 +218,7 @@ impl Dashboard {
         let relogin = match a.provider {
             "Claude" => "로그인 안내…",
             "Gemini" => "로그인 파일 갱신…",
+            "Antigravity" => "CLI 경로 변경…",
             _ => "다시 로그인…",
         };
         let status = if !a.enabled {
@@ -495,6 +496,9 @@ impl Dashboard {
                     (false, "Claude") => {
                         "Claude에서 메시지를 보내면 잔여량이 갱신됩니다. 연결 해제 시 기존 status line을 복구합니다."
                     }
+                    (_, "Antigravity") => {
+                        "현재 Antigravity CLI 세션의 잔여량을 조회합니다. Google 로그인은 Antigravity CLI에서 관리합니다."
+                    }
                     _ => {
                         "CLI가 갱신한 로그인 파일을 읽습니다. 로그인 만료 시 CLI에서 다시 로그인하세요."
                     }
@@ -696,7 +700,7 @@ impl Dashboard {
             if let Some(v)=segments(ui,modes,self.state.setting(key,modes[0].0),p,420.){self.preference(key,"menuBarMode",json!(v));}
             ui.add_space(if MAC {12.} else {24.});self.preview(p,ui);ui.add_space(12.);
             #[cfg(target_os = "macos")]
-            crate::mac_text::preferred_label(ui, "잔여량은 Codex · Claude · Gemini 순서로 표시하며, 등록한 계정만 포함합니다. 표시할 계정은 Dashboard에서 선택하세요.", crate::mac_text::PreferredFont::Caption, p.muted);
+            crate::mac_text::preferred_label(ui, "잔여량은 Codex · Claude · Antigravity 순서로 표시하며, 등록한 계정만 포함합니다. 표시할 계정은 Dashboard에서 선택하세요.", crate::mac_text::PreferredFont::Caption, p.muted);
             #[cfg(windows)]
             {caption(ui,"숫자는 표시 대상 계정·기간 중 가장 낮은 잔여 비율(%)입니다. 작은 아이콘에서는 % 기호를 생략합니다.",p);ui.add_space(6.);
                 caption(ui,"Dashboard에서 표시할 계정을 선택하세요. 마우스를 올리거나 클릭하면 계정별 내역을 확인할 수 있습니다.",p);}
@@ -760,7 +764,7 @@ impl Dashboard {
             #[cfg(target_os = "macos")]
             {
                 ui.add_space(12.);
-                let notice = "Codex · Gemini 로그인은 이 Mac의 사용자 전용 파일에 저장됩니다. 키체인 승인창을 사용하지 않으며, 별도 암호화 대신 파일 접근 권한으로 보호됩니다.";
+                let notice = "Codex 로그인은 이 Mac의 사용자 전용 파일에 저장됩니다. Antigravity는 공식 CLI의 현재 로그인 세션을 사용합니다.";
                 if crate::mac_text::paragraph(ui, notice, 12., 0., p.ink).is_none() {
                     label(ui, notice, 12., false, p.ink);
                 }

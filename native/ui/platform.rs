@@ -57,7 +57,7 @@ pub fn constrain_dashboard_window(cc: &eframe::CreationContext<'_>) {
 }
 
 #[cfg(windows)]
-pub fn choose_path(frame: &eframe::Frame, provider: &str, _current: &str) -> Option<String> {
+pub fn choose_path(frame: &eframe::Frame, provider: &str, current: &str) -> Option<String> {
     use raw_window_handle::{
         DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, Win32WindowHandle,
         WindowHandle,
@@ -80,6 +80,14 @@ pub fn choose_path(frame: &eframe::Frame, provider: &str, _current: &str) -> Opt
     let picker = rfd::FileDialog::new().set_parent(&parent);
     let path = if provider == "Claude" {
         picker.set_title("Claude 설정 폴더").pick_folder()
+    } else if provider == "Antigravity" {
+        let mut picker = picker
+            .set_title("Antigravity CLI 실행 파일")
+            .add_filter("실행 파일", &["exe"]);
+        if let Some(directory) = std::path::Path::new(current).parent().filter(|p| p.is_dir()) {
+            picker = picker.set_directory(directory);
+        }
+        picker.pick_file()
     } else {
         picker.add_filter("JSON 로그인 파일", &["json"]).pick_file()
     }?;

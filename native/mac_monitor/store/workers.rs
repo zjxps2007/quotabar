@@ -1,5 +1,7 @@
 use super::{Store, now};
 use crate::{
+    antigravity,
+    credentials::Provider,
     mac_monitor::fetch::{self, Outcome, failure::STORAGE},
     mac_settings::AccountId,
     schedule::accounts::Job,
@@ -7,9 +9,9 @@ use crate::{
 };
 use dispatch2::DispatchQueue;
 use objc2::{MainThreadMarker, rc::autoreleasepool};
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
+use std::{
+    sync::{Arc, atomic::{AtomicBool, Ordering}},
+    time::Instant,
 };
 
 impl Store {
@@ -23,7 +25,7 @@ impl Store {
             .settings
             .accounts
             .iter()
-            .filter(|a| a.enabled)
+            .filter(|a| a.enabled && self.queryable(a.provider))
             .map(|a| a.id.0)
             .collect();
         for id in ids {
@@ -39,7 +41,7 @@ impl Store {
             return;
         }
         let mut s = self.state.borrow_mut();
-        if s.settings.accounts.iter().any(|a| a.id == id && a.enabled) {
+        if s.settings.accounts.iter().any(|a| a.id == id && a.enabled && self.queryable(a.provider)) {
             s.queue.enqueue(id.0);
         }
         drop(s);
@@ -49,6 +51,10 @@ impl Store {
     pub(super) fn cancel(&self, id: AccountId) {
         let mut s = self.state.borrow_mut();
         s.queue.cancel(id.0);
+        if s.settings.accounts.iter().any(|a| a.id == id && a.provider == Provider::Antigravity) {
+            self.last_cli_refresh.set(None);
+            s.snapshots.remove(&id.0);
+        }
         if let Some(flag) = s.workers.remove(&id.0) {
             flag.store(true, Ordering::Release);
         }
@@ -59,11 +65,24 @@ impl Store {
     pub(super) fn cancel_workers(&self) {
         let mut s = self.state.borrow_mut();
         s.queue.set_sleeping(true);
+        self.last_cli_refresh.set(None);
+        if let Some(account) = s.settings.accounts.iter().find(|a| a.provider == Provider::Antigravity) {
+            let id = account.id.0;
+            s.snapshots.remove(&id);
+        }
         for (_, flag) in std::mem::take(&mut s.workers) {
             flag.store(true, Ordering::Release);
         }
         drop(s);
         self.changed();
+    }
+
+    fn queryable(&self, provider: Provider) -> bool {
+        match provider {
+            Provider::Gemini => false,
+            Provider::Antigravity => self.last_cli_refresh.get().is_none_or(|t| t.elapsed() >= antigravity::MIN_INTERVAL),
+            _ => true,
+        }
     }
 
     fn drain(&self) {
@@ -79,6 +98,10 @@ impl Store {
                 s.queue.finish(job);
                 continue;
             };
+            if row.provider == Provider::Antigravity {
+                self.last_cli_refresh.set(Some(Instant::now()));
+                s.snapshots.remove(&job.account);
+            }
             let flag = Arc::new(AtomicBool::new(false));
             s.workers.insert(job.account, flag.clone());
             let sessions = self.sessions.clone();

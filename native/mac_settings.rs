@@ -171,7 +171,12 @@ impl Settings {
         }
     }
     fn save(&self, path: &Path) -> Result<(), Error> {
-        Ok(files::write_private(path, &serde_json::to_vec(self)?)?)
+        let bytes = if self.accounts.iter().any(|a| a.provider == Provider::Antigravity) {
+            crate::antigravity::stored_settings(self)?
+        } else {
+            serde_json::to_vec(self)?
+        };
+        Ok(files::write_private(path, &bytes)?)
     }
     fn connect_claude(
         &mut self,
@@ -333,6 +338,9 @@ pub(crate) enum Edit {
         alias: String,
         replacing: Option<AccountId>,
     },
+    ConnectAntigravity {
+        path: String,
+    },
     ManagedLogin {
         alias: String,
         target: Option<Target>,
@@ -490,6 +498,24 @@ pub(crate) fn apply(
             };
             index = Some(i);
             vault_change = Some((settings.accounts[i].id, Some(imported.as_slice())));
+            true
+        }
+        Edit::ConnectAntigravity { path } => {
+            let provider = Provider::Antigravity;
+            let identity = crate::antigravity::SESSION;
+            let i = if let Some(i) = settings.matching(provider, identity) {
+                settings.accounts[i].source_path = path;
+                i
+            } else {
+                settings.accounts.push(Settings::new_account(
+                    provider,
+                    identity,
+                    crate::antigravity::LABEL,
+                    &path,
+                ));
+                settings.accounts.len() - 1
+            };
+            index = Some(i);
             true
         }
         Edit::ManagedLogin { alias, target } => {

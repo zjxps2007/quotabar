@@ -85,6 +85,8 @@ impl Palette {
                 ("Claude", true) => 0xe6824a,
                 ("Gemini", false) => 0x1a73e8,
                 ("Gemini", true) => 0x8ab4f8,
+                ("Antigravity", false) => 0x2d65ca,
+                ("Antigravity", true) => 0x97b8ff,
                 (_, false) => 0x4f5cc8,
                 (_, true) => 0x8995ff,
             }
@@ -405,14 +407,18 @@ impl Graphics {
                     true,
                 );
                 self.shape([12., 13., 30., 30.], 8., 0xffffffff, false);
-                let idx = match provider.as_str() {
-                    "Claude" => 1,
-                    "Gemini" => 2,
-                    _ => 0,
-                };
-                let inset = if idx == 1 { 4 } else { 2 };
-                let size = 30 - 2 * inset;
-                self.provider_logo(idx, 12 + inset, 13 + inset, size);
+                if provider == "Antigravity" {
+                    self.text("A", 15., [21., 16., 18., 23.], 0xff2d65ca, true, false);
+                } else {
+                    let idx = match provider.as_str() {
+                        "Claude" => 1,
+                        "Gemini" => 2,
+                        _ => 0,
+                    };
+                    let inset = if idx == 1 { 4 } else { 2 };
+                    let size = 30 - 2 * inset;
+                    self.provider_logo(idx, 12 + inset, 13 + inset, size);
+                }
                 self.text(provider, 12., [52., 9., 150., 20.], ink, true, false);
                 self.text(name, 10., [52., 30., 263., 17.], p.muted, false, false);
                 self.text(
@@ -451,10 +457,11 @@ impl Graphics {
                         false,
                     );
                 }
+                let columns = if provider == "Antigravity" { 1 } else { 2 };
                 for (i, period) in periods.iter().enumerate() {
-                    let x = 14. + (i % 2) as f32 * 162.;
-                    let y = 56. + (i / 2) as f32 * 52.;
-                    let w = if i % 2 == 0 && i == periods.len() - 1 {
+                    let x = 14. + (i % columns) as f32 * 162.;
+                    let y = 56. + (i / columns) as f32 * 52.;
+                    let w = if columns == 1 || i % 2 == 0 && i == periods.len() - 1 {
                         308.
                     } else {
                         146.

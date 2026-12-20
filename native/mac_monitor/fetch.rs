@@ -3,6 +3,7 @@
 pub(super) mod failure;
 
 use crate::{
+    antigravity,
     claude::{mac_connection, mac_snapshots},
     codex_sessions::managed::ManagedAccounts,
     credentials::{Platform, Provider},
@@ -26,10 +27,16 @@ use zeroize::Zeroizing;
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Window {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
     title: String,
-    remaining: f64,
+    remaining: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    remaining_amount: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     reset_at: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reset_description: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -92,14 +99,20 @@ impl Snapshot {
             email: Some("preview@example.com".into()),
             windows: vec![
                 Window {
+                    id: None,
                     title: titles[0].into(),
-                    remaining,
+                    remaining: Some(remaining),
+                    remaining_amount: None,
                     reset_at: Some(observed + 7200.),
+                    reset_description: None,
                 },
                 Window {
+                    id: None,
                     title: titles[1].into(),
-                    remaining: (remaining + 12.).min(95.),
+                    remaining: Some((remaining + 12.).min(95.)),
+                    remaining_amount: None,
                     reset_at: Some(observed + 172800.),
+                    reset_description: None,
                 },
             ],
             state: None,
@@ -121,9 +134,12 @@ impl Snapshot {
                     .as_f64()
                     .or_else(|| raw["usedPercent"].as_f64().map(|used| 100. - used))?;
                 Some(Window {
+                    id: None,
                     title: raw["label"].as_str().unwrap_or(label).to_owned(),
-                    remaining: remaining.clamp(0., 100.),
+                    remaining: Some(remaining.clamp(0., 100.)),
+                    remaining_amount: None,
                     reset_at: date(&raw["resetAt"]),
+                    reset_description: None,
                 })
             })
             .collect();
@@ -134,6 +150,25 @@ impl Snapshot {
             email: usage["accountEmail"].as_str().map(str::to_owned),
             windows,
             state: usage["extra"]["snapshotState"].as_str().map(str::to_owned),
+        }
+    }
+
+    fn from_cli(windows: Vec<antigravity::QuotaWindow>) -> Self {
+        let now = mac_snapshots::now();
+        Self {
+            fetched_at: now,
+            observed_at: Some(now),
+            plan: None,
+            email: None,
+            windows: windows.into_iter().map(|window| Window {
+                id: Some(window.id),
+                title: window.title,
+                remaining: window.remaining,
+                remaining_amount: window.remaining_amount,
+                reset_at: window.reset_at.map(|time| time.timestamp_millis() as f64 / 1000. - 978_307_200.),
+                reset_description: window.reset_description,
+            }).collect(),
+            state: None,
         }
     }
 }
@@ -167,13 +202,8 @@ fn query(
             &account.identity,
         )
         .map_err(Error::Import)?;
-        let (op, timeout) = if account.provider == Provider::Gemini {
-            (Operation::Gemini, 15.)
-        } else {
-            (Operation::Codex, 20.)
-        };
         let query =
-            Query::new(op, &data, Platform::Mac, timeout).map_err(provider_http::Failure::Query)?;
+            Query::new(Operation::Codex, &data, Platform::Mac, 20.).map_err(provider_http::Failure::Query)?;
         let bytes = provider_http::run(query, cancel, None)?;
         match selected {
             Selection::Updated => result.updated_credential = Some(data),
@@ -194,6 +224,23 @@ pub fn fetch(
     account: &Account,
     cancel: &AtomicBool,
 ) -> Outcome {
+    match account.provider {
+        Provider::Gemini => return Outcome {
+            error: Some(antigravity::RETIRED_GEMINI.into()),
+            ..Outcome::default()
+        },
+        Provider::Antigravity => {
+            let result = antigravity::fetch(Path::new(&account.source_path), cancel);
+            if cancel.load(Ordering::Acquire) {
+                return Outcome::default();
+            }
+            return match result {
+                Ok(windows) => Outcome { snapshot: Some(Snapshot::from_cli(windows)), ..Outcome::default() },
+                Err(error) => Outcome { error: Some(error.message().into()), ..Outcome::default() },
+            };
+        }
+        _ => {}
+    }
     let managed = account.provider == Provider::Codex && account.app_managed_login == Some(true);
     let result = query(root, sessions, account, managed, cancel);
     if cancel.load(Ordering::Acquire) {

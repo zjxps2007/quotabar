@@ -25,6 +25,7 @@ pub enum Provider {
     Codex,
     Gemini,
     Claude,
+    Antigravity,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -356,6 +357,7 @@ pub(crate) fn parse_object(
     let payloads = token_claims(root, platform);
     let ws = workspace(root, &payloads, platform);
     let (identity, label) = match (provider, platform) {
+        (Provider::Antigravity, _) => return Err(Error::MissingToken),
         (Provider::Codex, _) => {
             let account = ws.account_id.as_deref().ok_or(Error::MissingIdentity)?;
             let identity = if let Some(user) = &ws.user_id {

@@ -125,6 +125,13 @@ fn image(data: &[u8], size: NSSize) -> Option<Retained<NSImage>> {
 }
 
 pub fn provider_image(provider: &str, size: f64) -> Option<Retained<NSImage>> {
+    if provider == "Antigravity" {
+        let icon = NSImage::imageWithSystemSymbolName_accessibilityDescription(
+            &s("a.circle.fill"), Some(&s("Antigravity")),
+        )?;
+        icon.setSize(NSSize::new(size, size));
+        return Some(icon);
+    }
     let bytes: &[u8] = match provider {
         "Claude" => include_bytes!("../shared/assets/ClaudeLogo.svg"),
         "Gemini" => include_bytes!("../shared/assets/GeminiLogo.png"),
@@ -853,7 +860,7 @@ fn account_height(a: &Value, header: f64) -> f64 {
         } else {
             periods(a)
                 .iter()
-                .map(|w| if w["resetAt"].is_null() { 32. } else { 50. })
+                .map(|w| if w["resetAt"].is_null() && w["resetDescription"].is_null() { 32. } else { 50. })
                 .sum()
         }
         + if a["error"] == true { 21. } else { 0. }
@@ -1060,7 +1067,9 @@ impl View<'_> {
             top += 23.;
         }
         for w in periods(a) {
-            let n = w["remaining"].as_f64().unwrap_or(0.).clamp(0., 100.);
+            let percent = w["remaining"].as_f64();
+            let n = percent.unwrap_or(0.).clamp(0., 100.);
+            let low = percent.is_some_and(|n| n <= 20.);
             self.label(
                 text(w, "title"),
                 [0., top, 190., 16.],
@@ -1068,7 +1077,11 @@ impl View<'_> {
                 false,
                 Ink::Secondary,
             );
-            let percentage = format!("{}% 남음", n.round());
+            let percentage = match (percent, w["remainingAmount"].as_f64()) {
+                (Some(_), _) => format!("{}% 남음", n.round()),
+                (None, Some(amount)) => format!("{} 남음", crate::tray::format_amount(amount)),
+                (None, None) => "—".into(),
+            };
             let font = NSFont::monospacedDigitSystemFontOfSize_weight(11., unsafe {
                 NSFontWeightSemibold
             });
@@ -1083,7 +1096,7 @@ impl View<'_> {
                 [width - fitted, top, fitted, 16.],
                 11.,
                 true,
-                if n <= 20. { Ink::Warning } else { Ink::Primary },
+                if low { Ink::Warning } else { Ink::Primary },
             );
             remaining.setFont(Some(&font));
             let rgb = match (provider, dark) {
@@ -1091,10 +1104,12 @@ impl View<'_> {
                 ("Claude", true) => (0.902, 0.510, 0.290),
                 ("Gemini", false) => (0.102, 0.451, 0.910),
                 ("Gemini", true) => (0.541, 0.706, 0.973),
+                ("Antigravity", false) => (0.176, 0.396, 0.792),
+                ("Antigravity", true) => (0.592, 0.722, 1.),
                 (_, false) => (0.310, 0.361, 0.784),
                 (_, true) => (0.537, 0.584, 1.),
             };
-            let tint = if n <= 20. {
+            let tint = if low {
                 NSColor::systemOrangeColor()
             } else {
                 NSColor::colorWithSRGBRed_green_blue_alpha(rgb.0, rgb.1, rgb.2, 1.)
@@ -1107,17 +1122,19 @@ impl View<'_> {
                 .map(|color| color.colorWithAlphaComponent(color.alphaComponent() * 0.06))
                 .unwrap_or_else(|| primary.colorWithAlphaComponent(0.06));
             let track = self.bar(0., track_top, width, 5., &track_ink);
-            track.setAccessibilityElement(true);
-            track.setAccessibilityLabel(Some(&s(&format!(
-                "{} 잔여량 {} 퍼센트",
-                text(w, "title"),
-                n.trunc()
-            ))));
-            unsafe {
-                track.setAccessibilityRole(Some(NSAccessibilityProgressIndicatorRole));
-                track.setAccessibilityValue(Some(&NSNumber::new_f64(n)));
-                track.setAccessibilityMinValue(Some(&NSNumber::new_f64(0.)));
-                track.setAccessibilityMaxValue(Some(&NSNumber::new_f64(100.)));
+            if percent.is_some() {
+                track.setAccessibilityElement(true);
+                track.setAccessibilityLabel(Some(&s(&format!(
+                    "{} 잔여량 {} 퍼센트",
+                    text(w, "title"),
+                    n.trunc()
+                ))));
+                unsafe {
+                    track.setAccessibilityRole(Some(NSAccessibilityProgressIndicatorRole));
+                    track.setAccessibilityValue(Some(&NSNumber::new_f64(n)));
+                    track.setAccessibilityMinValue(Some(&NSNumber::new_f64(0.)));
+                    track.setAccessibilityMaxValue(Some(&NSNumber::new_f64(100.)));
+                }
             }
             if n > 0. {
                 self.bar(
@@ -1128,9 +1145,9 @@ impl View<'_> {
                     &tint.colorWithAlphaComponent(if a["stale"] == true { 0.45 } else { 1. }),
                 );
             }
-            if let Some(sec) = w["resetAt"].as_f64() {
+            let reset = w["resetAt"].as_f64().map(|sec| {
                 let date = NSDate::dateWithTimeIntervalSinceReferenceDate(sec);
-                let reset = if date.timeIntervalSinceNow() <= 0. {
+                if date.timeIntervalSinceNow() <= 0. {
                     "리셋 시간 경과 · 새로고침 필요".into()
                 } else {
                     format!(
@@ -1141,7 +1158,9 @@ impl View<'_> {
                             NSDateFormatterStyle::ShortStyle
                         )
                     )
-                };
+                }
+            }).or_else(|| w["resetDescription"].as_str().map(str::to_owned));
+            if let Some(reset) = reset {
                 self.label(
                     &reset,
                     [0., top + 31., width, 14.],

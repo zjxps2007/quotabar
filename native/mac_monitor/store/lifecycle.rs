@@ -1,5 +1,5 @@
 use super::{Store, now};
-use crate::{schedule::Refresh, updates::macos::resident::Event};
+use crate::{credentials::Provider, schedule::Refresh, updates::macos::resident::Event};
 use block2::RcBlock;
 use objc2::{MainThreadMarker, rc::Retained};
 use objc2_app_kit::{
@@ -139,7 +139,7 @@ impl Store {
         let (_, _, sleep, install) = s.queue.status();
         Refresh {
             suspended: sleep || install || self.demo || !self.healthy,
-            has_accounts: s.settings.accounts.iter().any(|a| a.enabled),
+            has_accounts: s.settings.accounts.iter().any(|a| a.enabled && a.provider != Provider::Gemini),
             automatic: s.settings.auto_refresh.unwrap_or(true),
             interval: s.settings.refresh_seconds as i32,
             ..Refresh::default()

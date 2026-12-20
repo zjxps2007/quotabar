@@ -8,7 +8,7 @@ use crate::{
 use chrono::{Days, Local, TimeZone};
 use serde::{Serialize, Serializer, ser::SerializeSeq};
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, env, path::Path};
+use std::{borrow::Cow, collections::BTreeMap, env, path::Path};
 use uuid::Uuid;
 
 // Foundation Codable encodes a dictionary with UUID keys as alternating keys and values.
@@ -55,10 +55,14 @@ enum Event<'a> {
     },
 }
 
-pub(super) fn snapshot(state: &State, dashboard: bool) -> Vec<u8> {
+pub(super) fn snapshot(state: &State, dashboard: bool, demo: bool) -> Vec<u8> {
+    let mut settings = Cow::Borrowed(&state.settings);
+    if !demo && settings.accounts.iter().any(|a| a.provider == Provider::Gemini) {
+        settings.to_mut().accounts.retain(|a| a.provider != Provider::Gemini);
+    }
     serde_json::to_vec(&Event::State {
         _0: View {
-            settings: &state.settings,
+            settings: &settings,
             snapshots: &state.snapshots,
             errors: &state.errors,
             notes: &state.notes,
@@ -99,6 +103,7 @@ pub(super) fn preview(state: &mut State, home: &Path) {
                 env::var("CLAUDE_CONFIG_DIR").unwrap_or_else(|_| format!("{home}/.claude"))
             }
             Provider::Gemini => format!("{home}/.gemini/oauth_creds.json"),
+            Provider::Antigravity => format!("{home}/.local/bin/agy"),
         };
         let identity = String::from(AccountId(Uuid::new_v4()));
         let row = Settings::new_account(provider, &identity, name, &source);

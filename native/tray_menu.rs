@@ -1,6 +1,7 @@
 //! The notification popup owns a Win32 window and accessible owner-drawn button
 //! children. The monitor only publishes display state and receives chosen actions.
 mod paint;
+use crate::tray;
 use chrono::{DateTime, Local};
 use serde_json::Value;
 use std::{
@@ -68,12 +69,15 @@ enum Item {
 struct Period {
     title: String,
     percent: f64,
+    amount: Option<f64>,
     reset: String,
 }
 impl Period {
     fn percent_label(&self) -> String {
         if self.percent.is_finite() {
             format!("{}%", self.percent.clamp(0., 100.).round())
+        } else if let Some(amount) = self.amount {
+            tray::format_amount(amount)
         } else {
             "—".into()
         }
@@ -155,6 +159,7 @@ impl Layout {
             let provider = match a["provider"].as_str() {
                 Some("claude") => "Claude",
                 Some("gemini") => "Gemini",
+                Some("antigravity") => "Antigravity",
                 _ => "Codex",
             }
             .to_owned();
@@ -180,8 +185,9 @@ impl Layout {
                     Period {
                         title: q["title"].as_str().unwrap_or("").into(),
                         percent: q["remaining"].as_f64().unwrap_or(f64::NAN),
+                        amount: q["remainingAmount"].as_f64(),
                         reset: match reset {
-                            None => "리셋 시간 미제공".into(),
+                            None => q["resetDescription"].as_str().unwrap_or("리셋 시간 미제공").into(),
                             Some(d) if d <= Local::now() => "리셋 경과 · 갱신 필요".into(),
                             Some(d) => format!("{} 리셋", crate::windows_format::month_day_time(d)),
                         },
@@ -199,14 +205,17 @@ impl Layout {
             };
             let label = format!(
                 "{provider} · {name}. {detail}{}. Dashboard에서 보기",
-                if uncertain {
+                if uncertain && !periods.is_empty() {
                     ". 연결 확인 필요. 이전 값 포함"
+                } else if uncertain {
+                    ". 연결 확인 필요"
                 } else {
                     ""
                 }
             );
+            let columns = if provider == "Antigravity" { 1 } else { 2 };
             let h =
-                66 + periods.len().div_ceil(2).max(1) as i32 * 52 + if uncertain { 22 } else { 0 };
+                66 + periods.len().div_ceil(columns).max(1) as i32 * 52 + if uncertain { 22 } else { 0 };
             add(
                 format!("account-{id}"),
                 label,

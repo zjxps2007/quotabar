@@ -87,6 +87,7 @@ pub fn mac_dashboard_popover(bytes: &[u8], demo: bool) -> serde_json::Result<ser
                 Provider::Codex => "Codex",
                 Provider::Claude => "Claude",
                 Provider::Gemini => "Gemini",
+                Provider::Antigravity => "Antigravity",
             };
             MacPopoverAccount {
                 name: account.name,

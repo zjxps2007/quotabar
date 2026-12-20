@@ -75,6 +75,7 @@ pub(super) struct Store {
     visible: Cell<bool>,
     dashboard: Cell<bool>,
     last_refresh: Cell<f64>,
+    last_cli_refresh: Cell<Option<std::time::Instant>>,
     deadline: Cell<Option<f64>>,
     timer: RefCell<Option<Retained<NSTimer>>>,
     cleanup: RefCell<Option<Retained<NSTimer>>>,
@@ -155,6 +156,7 @@ impl Store {
             visible: Cell::new(false),
             dashboard: Cell::new(false),
             last_refresh: Cell::new(-63114076800.),
+            last_cli_refresh: Cell::default(),
             deadline: Cell::default(),
             timer: RefCell::default(),
             cleanup: RefCell::default(),
@@ -216,6 +218,6 @@ impl Store {
         }
     }
     pub(super) fn snapshot(&self, dashboard: bool) -> Vec<u8> {
-        frames::snapshot(&self.state.borrow(), dashboard)
+        frames::snapshot(&self.state.borrow(), dashboard, self.demo)
     }
 }

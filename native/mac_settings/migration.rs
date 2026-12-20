@@ -52,7 +52,7 @@ pub(crate) fn migrate(
     }
     let mut migrated = Vec::new();
     for account in &settings.accounts {
-        if account.provider == Provider::Claude {
+        if matches!(account.provider, Provider::Claude | Provider::Antigravity) {
             continue;
         }
         let id = account.id.0;

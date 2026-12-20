@@ -20,6 +20,7 @@ pub(super) fn summary(state: &Value) -> tray::WindowsSummary {
                     Some("codex") => "Codex",
                     Some("claude") => "Claude",
                     Some("gemini") => "Gemini",
+                    Some("antigravity") => "Antigravity",
                     _ => "",
                 }
                 .into(),

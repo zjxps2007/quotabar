@@ -749,7 +749,7 @@ impl Dashboard {
             if self.capture_dialog {
                 c.inputs = None;
             } else if c.inputs.is_none()
-                && (!replacing || c.provider == "Gemini")
+                && (!replacing || matches!(c.provider, "Gemini" | "Antigravity"))
                 && let Some(parent) = self.selectable_text.as_ref().and_then(|v| v.sheet_view())
             {
                 c.inputs = Some(crate::mac::ConnectionFields::new(parent, ui.ctx()));
@@ -767,6 +767,7 @@ impl Dashboard {
             match c.provider {
                 "Claude" => "Claude 로그인 안내",
                 "Gemini" => "Gemini 로그인 파일 갱신",
+                "Antigravity" => "Antigravity CLI 경로 변경",
                 _ => "Codex 다시 로그인",
             }
         } else {
@@ -811,6 +812,8 @@ impl Dashboard {
             ui,
             if claude_help {
                 "아래 설정 폴더를 사용하는 Claude Code 세션에서 /login으로 다시 로그인하세요. 로그인한 뒤 메시지를 한 번 보내면 QuotaBar가 새 사용량을 읽습니다."
+            } else if c.provider == "Antigravity" {
+                "Google 계정으로 로그인한 Antigravity CLI의 실행 파일을 선택하세요."
             } else if replacing && c.provider == "Codex" {
                 "이 카드와 같은 ChatGPT 계정과 워크스페이스로 로그인하세요."
             } else if replacing {
@@ -844,7 +847,7 @@ impl Dashboard {
                             &[
                                 ("Codex", "Codex"),
                                 ("Claude", "Claude"),
-                                ("Gemini", "Gemini"),
+                                ("Antigravity", "Antigravity"),
                             ],
                             c.provider,
                             p,
@@ -859,7 +862,7 @@ impl Dashboard {
             #[cfg(windows)]
             {
                 ui.spacing_mut().button_padding = vec2(10., 7.);
-                let providers = ["Codex", "Claude", "Gemini"];
+                let providers = ["Codex", "Claude", "Antigravity"];
                 let selected = providers.iter().position(|s| *s == c.provider).unwrap_or(0);
                 if let Some(index) = crate::windows_choice::choose_in_stack(
                     ui,
@@ -917,7 +920,7 @@ impl Dashboard {
             ui.add_space(20.);
         }
         #[cfg(target_os = "macos")]
-        if !replacing {
+        if !replacing && c.provider != "Antigravity" {
             sheet_field_caption(ui, "계정 이름", p);
             ui.add_enabled_ui(!locked, |ui| {
                 crate::mac::connection_input(
@@ -926,6 +929,8 @@ impl Dashboard {
                 );
             });
             ui.add_space(20.);
+        } else if let Some(fields) = &c.inputs {
+            fields.hide_alias();
         }
         let browser = c.provider == "Codex" && c.browser && (MAC || replacing);
         #[cfg(target_os = "macos")]
@@ -974,6 +979,8 @@ impl Dashboard {
         if !browser {
             let description = if c.provider == "Claude" {
                 "Claude 설정 폴더"
+            } else if c.provider == "Antigravity" {
+                "Antigravity CLI 실행 파일"
             } else if MAC {
                 "로그인 JSON 파일"
             } else {
@@ -1051,7 +1058,9 @@ impl Dashboard {
                 stack.advance(control_line);
             });
         } else if !replacing {
-            let note = if c.provider == "Gemini" {
+            let note = if c.provider == "Antigravity" {
+                "CLI 1.5.22 이상이 필요합니다. 현재 CLI 세션의 모델별 잔여 한도와 초기화 시각을 읽습니다."
+            } else if c.provider == "Gemini" {
                 "Gemini Code Assist의 현재 지원 대상 조직 계정만 연결할 수 있습니다. 개인용 종료 및 서버 정책에 따라 조회가 거절될 수 있습니다."
             } else {
                 "연결한 파일은 읽기만 합니다. 만료되면 CLI에서 다시 로그인하세요."
@@ -1090,7 +1099,7 @@ impl Dashboard {
         ui.add_space(if MAC { 20. } else { 22. });
         let enabled = (!self.state.demo || !MAC && !replacing)
             && (c.provider != "Claude" || c.consent)
-            && (browser || !(MAC || replacing) || !c.path.trim().is_empty())
+            && (browser || !(MAC || replacing || c.provider == "Antigravity") || !c.path.trim().is_empty())
             && (MAC || !browser || self.state.raw["loggingIn"] != true)
             && !locked;
         let submit_label = if browser {
@@ -1099,6 +1108,8 @@ impl Dashboard {
             } else {
                 "브라우저로 Codex 로그인"
             }
+        } else if replacing && c.provider == "Antigravity" {
+            "경로 저장"
         } else if replacing {
             "로그인 파일 갱신"
         } else {
@@ -1147,7 +1158,7 @@ impl Dashboard {
                 self.wire.action("relogin", json!(c.replacing));
                 return true;
             }
-        } else if MAC || replacing {
+        } else if MAC || replacing || c.provider == "Antigravity" {
             // The monitor may acknowledge the request before the next AppKit frame.
             #[cfg(target_os = "macos")]
             if let Some(fields) = &c.inputs {
@@ -1160,7 +1171,14 @@ impl Dashboard {
             if let Some(target) = &c.replacing {
                 payload["replacing"] = json!(target);
             }
-            let id = self.wire.action(if MAC { "connect" } else { "import" }, payload);
+            let command = if MAC {
+                "connect"
+            } else if c.provider == "Antigravity" {
+                "antigravity"
+            } else {
+                "import"
+            };
+            let id = self.wire.action(command, payload);
             c.wait_for_reply(id, ui.ctx());
         } else {
             if c.provider == "Claude" {
@@ -1230,6 +1248,8 @@ impl Connect {
                             ui.hyperlink_to("로그인 페이지 다시 열기", url);
                         }
                     }
+                } else if self.provider == "Antigravity" {
+                    note(ui, "CLI 1.5.22 이상이 필요합니다. 현재 CLI 세션의 모델별 잔여 한도와 초기화 시각을 읽습니다.", p.ink);
                 } else if self.replacing.is_some() {
                     note(ui, "기존 계정과 일치하는 파일을 연결하면 사용량을 다시 조회합니다.", p.ink);
                 } else if self.provider == "Claude" {

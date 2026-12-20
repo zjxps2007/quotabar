@@ -9,6 +9,7 @@ pub(super) fn provider<'de, D: Deserializer<'de>>(d: D) -> Result<Provider, D::E
         "codex" => Ok(Provider::Codex),
         "claude" => Ok(Provider::Claude),
         "gemini" => Ok(Provider::Gemini),
+        "antigravity" => Ok(Provider::Antigravity),
         _ => Err(de::Error::custom("Unknown account provider")),
     }
 }
@@ -70,8 +71,45 @@ pub(super) fn decode(data: &[u8]) -> Result<Settings, Error> {
     let bytes = trailing_commas(utf8.as_ref());
     let Object(mut fields) = serde_json::from_slice(&bytes)?;
     let accounts = fields.remove("accounts").ok_or(Error::Json)?;
-    let accounts: Vec<Object<'_>> = serde_json::from_str(accounts.get())?;
+    let mut accounts: Vec<Object<'_>> = serde_json::from_str(accounts.get())?;
+    if let Some(cli) = fields.remove("antigravityCliAccount") {
+        let cli: Object<'_> = serde_json::from_str(cli.get())?;
+        if !cli.0.get("provider").is_some_and(|provider| provider.get() == "\"antigravity\"") {
+            return Err(Error::Json);
+        }
+        accounts.push(cli);
+    }
     let accounts = serde_json::value::to_raw_value(&accounts)?;
     fields.insert("accounts".to_owned(), &accounts);
-    Ok(serde_json::from_slice(&serde_json::to_vec(&fields)?)?)
+    let settings: Settings = serde_json::from_slice(&serde_json::to_vec(&fields)?)?;
+    let mut cli = settings.accounts.iter().filter(|a| a.provider == Provider::Antigravity);
+    if let Some(account) = cli.next()
+        && (cli.next().is_some() || settings.accounts.iter().filter(|a| a.id == account.id).count() > 1)
+    {
+        return Err(Error::Json);
+    }
+    Ok(settings)
+}
+
+#[cfg(test)]
+#[test]
+fn current_cli_session_round_trips_outside_legacy_accounts() {
+    let mut settings = Settings::default();
+    settings.accounts.push(Settings::new_account(
+        Provider::Claude, "profile", "Claude", "/Users/test/.claude",
+    ));
+    settings.accounts.push(Settings::new_account(
+        Provider::Antigravity,
+        crate::antigravity::SESSION,
+        crate::antigravity::LABEL,
+        "/Users/test/.local/bin/agy",
+    ));
+    let encoded = crate::antigravity::stored_settings(&settings).unwrap();
+    assert_eq!(decode(&encoded).unwrap(), settings);
+    let mut disk: serde_json::Value = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(disk["accounts"].as_array().unwrap().len(), 1);
+    disk.as_object_mut().unwrap().remove("antigravityCliAccount");
+    let legacy = decode(&serde_json::to_vec(&disk).unwrap()).unwrap();
+    assert_eq!(legacy.accounts.len(), 1);
+    assert_eq!(legacy.accounts[0].provider, Provider::Claude);
 }

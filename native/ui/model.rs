@@ -12,6 +12,7 @@ pub fn provider(key: &str) -> &'static str {
     match key.to_ascii_lowercase().as_str() {
         "claude" => "Claude",
         "gemini" => "Gemini",
+        "antigravity" => "Antigravity",
         _ => "Codex",
     }
 }
@@ -217,6 +218,7 @@ impl State {
                     .map(Into::into)
                     .unwrap_or_else(|| home.join(".claude")),
                 "Gemini" => home.join(".gemini").join("oauth_creds.json"),
+                "Antigravity" => home.join(".local/bin/agy"),
                 _ => std::env::var_os("CODEX_HOME")
                     .map(Into::into)
                     .unwrap_or_else(|| home.join(".codex"))

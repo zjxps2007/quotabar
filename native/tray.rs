@@ -150,9 +150,17 @@ struct MacPopoverAccount {
 #[serde(rename_all = "camelCase")]
 struct MacPeriod {
     title: String,
-    remaining: f64,
+    remaining: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    remaining_amount: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     reset_at: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reset_description: Option<String>,
+}
+
+pub fn format_amount(amount: f64) -> String {
+    format!("{amount:.2}").trim_end_matches('0').trim_end_matches('.').to_owned()
 }
 
 /// Build the menu item and popover together from the same monitor snapshot.
@@ -178,7 +186,7 @@ fn mac_popover_view(source: MacPopoverSource) -> serde_json::Value {
             name: entry.name,
             enabled: entry.enabled,
             visible: entry.visible,
-            remaining: entry.windows.iter().map(|w| w.remaining).collect(),
+            remaining: entry.windows.iter().filter_map(|w| w.remaining).collect(),
             error: entry.error,
             state: entry.state,
         });
@@ -224,7 +232,7 @@ pub fn mac(state: &State) -> MacSummary {
     }
     let mut labels = Vec::new();
     let mut values = Vec::new();
-    for name in ["Codex", "Claude", "Gemini"] {
+    for name in ["Codex", "Claude", "Gemini", "Antigravity"] {
         let accounts: Vec<_> = visible
             .iter()
             .copied()

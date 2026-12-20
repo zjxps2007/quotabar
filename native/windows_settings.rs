@@ -90,6 +90,9 @@ fn provider(raw: &RawValue) -> Result<Option<Provider>, Error> {
     let ordinal = if raw.get().starts_with('"') {
         let value: String = serde_json::from_str(raw.get())?;
         let value = value.trim();
+        if value.eq_ignore_ascii_case("antigravity") {
+            return Ok(Some(Provider::Antigravity));
+        }
         if let Ok(n) = value.parse::<i32>() {
             n
         } else {
@@ -218,6 +221,7 @@ impl Settings {
         let fields = fields.ok_or(Error::Usage("invalid_json", "데이터 형식을 확인하세요."))?;
         let mut settings = Self::default();
         let mut valid_accounts = true;
+        let mut cli = None;
         for (key, raw) in fields.0 {
             let value = raw.get();
             match key.as_str() {
@@ -234,6 +238,13 @@ impl Settings {
                     }
                 }
                 "refreshseconds" => settings.refresh_seconds = integer(raw)?,
+                "antigravitycliaccount" => {
+                    let account: Fields<'_> = serde_json::from_str(value)?;
+                    cli = Account::read(account)?;
+                    if !cli.as_ref().is_some_and(|a| a.provider == Provider::Antigravity) {
+                        return Err(unsupported());
+                    }
+                }
                 "autorefresh" => settings.auto_refresh = serde_json::from_str(value)?,
                 "automaticupdates" => settings.automatic_updates = serde_json::from_str(value)?,
                 "scanlocallogs" => settings.scan_local_logs = serde_json::from_str(value)?,
@@ -249,9 +260,12 @@ impl Settings {
                 _ => {}
             }
         }
+        settings.accounts.extend(cli);
         let mut ids = HashSet::new();
         if settings.schema_version != 1
             || !valid_accounts
+            || settings.accounts.len() > 50
+            || settings.accounts.iter().filter(|a| a.provider == Provider::Antigravity).count() > 1
             || !settings.accounts.iter().all(|a| ids.insert(&a.id))
         {
             return Err(unsupported());
@@ -282,7 +296,11 @@ impl Settings {
     }
 
     pub fn save(&self, root: &Path) -> Result<Vec<u8>, Error> {
-        let bytes = serde_json::to_vec(self)?;
+        let bytes = if self.accounts.iter().any(|a| a.provider == Provider::Antigravity) {
+            crate::antigravity::stored_settings(self)?
+        } else {
+            serde_json::to_vec(self)?
+        };
         if bytes.len() > SETTINGS_LIMIT {
             return Err(files::invalid("Settings exceed size limit").into());
         }
@@ -382,6 +400,29 @@ pub struct Preferences {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cli_session_has_a_separate_rollback_compatible_disk_field() {
+        let mut settings = Settings::default();
+        settings.connect(
+            Provider::Gemini, "Saved Gemini".into(), "gemini:old".into(),
+            "old.json".into(), false,
+        ).unwrap();
+        settings.connect(
+            Provider::Antigravity, crate::antigravity::LABEL.into(), crate::antigravity::SESSION.into(),
+            "agy.exe".into(), false,
+        ).unwrap();
+        let bytes = crate::antigravity::stored_settings(&settings).unwrap();
+        let mut disk: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(disk["accounts"].as_array().unwrap().len(), 1);
+        assert_eq!(disk["antigravityCliAccount"]["provider"], "antigravity");
+        let loaded = Settings::read(&bytes).unwrap();
+        assert_eq!(loaded.accounts[0].provider, Provider::Gemini);
+        assert_eq!(loaded.accounts[1].provider, Provider::Antigravity);
+        assert_eq!(loaded.accounts[1].id, settings.accounts[1].id);
+        disk.as_object_mut().unwrap().remove("antigravityCliAccount");
+        assert_eq!(Settings::read(&serde_json::to_vec(&disk).unwrap()).unwrap().accounts.len(), 1);
+    }
 
     #[test]
     fn reconnect_at_capacity_preserves_the_windows_account_and_user_edits() {

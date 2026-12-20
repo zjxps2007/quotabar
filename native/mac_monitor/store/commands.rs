@@ -1,6 +1,7 @@
 mod errors;
 use super::{Store, frames};
 use crate::{
+    antigravity,
     claude::mac_connection,
     credentials::Provider,
     login_item,
@@ -152,9 +153,18 @@ impl Store {
         if !self.healthy {
             return Err("설정을 먼저 복구하세요.".into());
         }
-        let path = mac_connection::canonical(trimmed(path));
         let alias = trimmed(alias).to_owned();
-        let edit = if provider == Provider::Claude {
+        let edit = if provider == Provider::Antigravity {
+            if replacing.is_some_and(|id| !self.account(id).is_some_and(|a| a.provider == provider)) {
+                return Err("Antigravity CLI 연결을 다시 선택하세요.".into());
+            }
+            let approved = antigravity::approved_path(std::path::Path::new(trimmed(path)))
+                .map_err(|e| e.message())?;
+            let path = approved.to_str().ok_or("실행 파일 경로를 읽지 못했습니다.")?.to_owned();
+            Edit::ConnectAntigravity { path }
+        } else if provider == Provider::Gemini {
+            return Err(antigravity::RETIRED_GEMINI.into());
+        } else if provider == Provider::Claude {
             if replacing.is_some() {
                 return Err("Claude Code의 연결된 설정 폴더에서 로그인하세요.".into());
             }
@@ -164,20 +174,20 @@ impl Store {
                 .ok_or("앱 실행 파일을 찾을 수 없습니다.")?
                 .to_string();
             Edit::BindClaude {
-                directory: path,
+                directory: mac_connection::canonical(trimmed(path)),
                 helper,
                 alias,
             }
         } else {
             Edit::ImportLogin {
                 provider,
-                path,
+                path: mac_connection::canonical(trimmed(path)),
                 alias,
                 replacing,
             }
         };
         if let (_, Some(row)) = self.change(edit, &[])? {
-            if provider == Provider::Claude {
+            if matches!(provider, Provider::Claude | Provider::Antigravity) {
                 self.cancel(row.id);
             }
             self.refresh_connection(row.id);
@@ -230,7 +240,7 @@ impl Store {
         } else {
             Edit::Remove {
                 id,
-                delete_credential: row.provider != Provider::Claude,
+                delete_credential: !matches!(row.provider, Provider::Claude | Provider::Antigravity),
             }
         };
         self.change(edit, &[])?;

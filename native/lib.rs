@@ -1,3 +1,5 @@
+#[cfg(any(windows, target_os = "macos", test, feature = "mac-settings-compat"))]
+pub mod antigravity;
 pub mod claude;
 pub mod codex_sessions;
 pub mod credentials;
@@ -43,5 +45,7 @@ pub mod windows_format;
 pub mod windows_login;
 #[cfg(windows)]
 pub mod windows_monitor;
+#[cfg(windows)]
+mod windows_process;
 #[cfg(windows)]
 pub mod windows_settings;

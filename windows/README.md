@@ -4,11 +4,11 @@ Windows 10/11 x64용 네이티브 트레이 앱입니다. macOS 앱과 별도 �
 
 ## 설치와 실행
 
-[Windows 설치 EXE](https://github.com/zjxps2007/quotabar/releases/download/v0.2.5/QuotaBar-0.2.5-Windows-x64-Setup.exe)를 실행한 뒤 시작 메뉴에서 **QuotaBar**를 엽니다. 한국어·영어 설치 마법사를 제공하며 관리자 권한을 요청하지 않습니다. 기본 설치 위치는 `%LOCALAPPDATA%\Programs\QuotaBar`이고, 계정·설정 데이터는 별도 `%LOCALAPPDATA%\QuotaBar`에 저장합니다. 이 브랜치에서 빌드한 Windows 앱은 Rust 실행 파일 세 개로 동작하며 별도의 런타임 설치가 필요 없습니다.
+[Windows 설치 EXE](https://github.com/zjxps2007/quotabar/releases/download/v0.2.6/QuotaBar-0.2.6-Windows-x64-Setup.exe)를 실행한 뒤 시작 메뉴에서 **QuotaBar**를 엽니다. 한국어·영어 설치 마법사를 제공하며 관리자 권한을 요청하지 않습니다. 기본 설치 위치는 `%LOCALAPPDATA%\Programs\QuotaBar`이고, 계정·설정 데이터는 별도 `%LOCALAPPDATA%\QuotaBar`에 저장합니다. 이 브랜치에서 빌드한 Windows 앱은 Rust 실행 파일 세 개로 동작하며 별도의 런타임 설치가 필요 없습니다.
 
 같은 설치 파일을 다시 실행해 재설치할 수 있습니다. 업데이트나 제거 전에는 트레이에서 앱을 종료하세요. **Windows 설정 → 앱 → 설치된 앱 → QuotaBar → 제거**로 삭제할 수 있으며 계정·설정 데이터는 남습니다. Claude를 연결했다면 제거 전에 앱에서 연결을 해제하세요.
 
-[포터블 ZIP](https://github.com/zjxps2007/quotabar/releases/download/v0.2.5/QuotaBar-0.2.5-Windows-x64.zip)도 제공합니다. ZIP 전체를 고정된 폴더에 풀고 `QuotaBar.Monitor.exe`를 실행합니다. 파일 하나만 옮기지 마세요.
+[포터블 ZIP](https://github.com/zjxps2007/quotabar/releases/download/v0.2.6/QuotaBar-0.2.6-Windows-x64.zip)도 제공합니다. ZIP 전체를 고정된 폴더에 풀고 `QuotaBar.Monitor.exe`를 실행합니다. 파일 하나만 옮기지 마세요.
 
 `Dashboard/`에는 Rust 대시보드가, `StatusLine/`에는 Claude 콜백이 들어 있습니다. 업데이트가 각 구성 요소의 버전을 확인할 수 있도록 폴더 구조를 유지하세요.
 
@@ -29,12 +29,12 @@ Windows 10/11 x64용 네이티브 트레이 앱입니다. macOS 앱과 별도 �
 
 **Providers & Accounts → 계정 연결**을 사용합니다.
 
-기존 계정은 목록의 카드에서 갱신할 수 있습니다. Codex는 **다시 로그인…**을 눌러 같은 계정과 워크스페이스로 로그인하고, Gemini는 CLI에서 로그인한 뒤 **로그인 파일 갱신…**을 선택하세요. Claude의 **로그인 안내…**에서 다시 로그인할 설정 폴더를 확인할 수 있습니다.
+기존 Codex 계정은 카드의 **다시 로그인…**에서 같은 계정과 워크스페이스로 로그인하세요. Claude의 **로그인 안내…**에서 다시 로그인할 설정 폴더를 확인할 수 있습니다. Antigravity에서 실행 파일 위치가 바뀌면 **CLI 경로 변경…**에서 다시 선택하세요.
 
 - **Codex 브라우저 로그인**: Windows용 공식 Codex CLI의 `codex.exe`가 필요합니다. PATH 또는 공식 npm 설치 경로에서 찾습니다. 격리된 임시 `CODEX_HOME`에서 로그인하며 기존 CLI 로그인을 변경하지 않습니다. 완료된 인증은 현재 사용자 DPAPI로 보호하고 앱에서 토큰을 갱신합니다. 로그인은 취소할 수 있고 5분 후 종료됩니다.
 - **Codex 파일 연결**: 기본 `%USERPROFILE%\.codex\auth.json` 또는 `CODEX_HOME`의 파일. 읽기 전용으로 연결하며 앱에서 이 파일의 토큰을 갱신하지 않습니다. CLI 로그인 계정이 달라지면 새 연결을 요구합니다.
 - **Claude Code**: `%USERPROFILE%\.claude` 또는 `CLAUDE_CONFIG_DIR` 폴더. 동의 후 `settings.json`의 status line을 래핑합니다. 기존 명령의 입력·출력·종료 코드를 보존하며 연결 해제 시 원래 명령으로 복원합니다. 연결 후 Claude를 다시 열고 응답을 한 번 받아야 사용량이 표시됩니다. API/Bedrock/Vertex/Foundry 라우팅은 구독 사용량 대상이 아닙니다. Git Bash와 PowerShell을 지원합니다.
-- **Gemini**: `%USERPROFILE%\.gemini\oauth_creds.json`. Code Assist 서버에서 현재 허용하는 계정만 동작합니다. 개인용 서비스 종료와 조직 계약 정책에 따라 사용할 수 없습니다. 파일 자동 갱신은 하지 않습니다.
+- **Antigravity**: 공식 CLI 1.5.22 이상에 Google 계정으로 로그인하고, 계정 연결에서 `agy.exe`를 선택하세요. QuotaBar가 현재 CLI 세션의 사용량과 초기화 시각을 백그라운드에서 조회합니다. [공식 CLI 사용량 안내](https://antigravity.google/docs/cli/commands/usage/)
 
 Claude 연결 후 앱 폴더를 옮기려면 먼저 **연결 해제**하고 새 위치에서 연결하세요. 앱을 삭제할 때도 먼저 Claude 연결을 해제해야 원래 status line이 복원됩니다. 사용자가 나중에 바꾼 status line 명령은 덮어쓰지 않습니다.
 

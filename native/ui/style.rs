@@ -357,6 +357,8 @@ impl Palette {
             ("Claude", false) => [168, 79, 38],
             ("Gemini", true) => [138, 180, 248],
             ("Gemini", false) => [26, 115, 232],
+            ("Antigravity", true) => [151, 184, 255],
+            ("Antigravity", false) => [45, 101, 202],
             (_, true) => [137, 149, 255],
             (_, false) => [79, 92, 200],
         };
@@ -1719,14 +1721,20 @@ impl Assets {
         }
     }
     pub fn logo(&self, ui: &mut Ui, p: &str, size: f32) {
+        let (r, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
+        response.widget_info(|| WidgetInfo::labeled(WidgetType::Image, ui.is_enabled(), p));
+        if p == "Antigravity" {
+            let color = Color32::from_rgb(45, 101, 202);
+            ui.painter().circle_filled(r.center(), size * 0.42, color);
+            ui.painter().text(r.center(), Align2::CENTER_CENTER, "A", FontId::proportional(size * 0.46), Color32::WHITE);
+            return;
+        }
         let index = match p {
             "Claude" => 1,
             "Gemini" => 2,
             _ => 0,
         };
         let texture = &self.textures[index];
-        let (r, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
-        response.widget_info(|| WidgetInfo::labeled(WidgetType::Image, ui.is_enabled(), p));
         let artwork =
             Rect::from_center_size(r.center(), Vec2::splat(size * PROVIDER_MARKS[index].2));
         if !ui.is_rect_visible(artwork) {

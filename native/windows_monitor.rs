@@ -7,6 +7,7 @@ mod probe;
 mod store;
 
 use crate::{
+    credentials::Provider,
     dashboard::windows::host,
     instance::Instance,
     login_item,
@@ -270,7 +271,7 @@ impl App {
             let (delay, _) = Refresh {
                 suspended: self.suspended,
                 automatic: s.settings.auto_refresh,
-                has_accounts: s.settings.accounts.iter().any(|a| a.enabled),
+                has_accounts: s.settings.accounts.iter().any(|a| a.enabled && a.provider != Provider::Gemini),
                 dashboard_visible: self.visible,
                 interval: s.settings.refresh_seconds,
                 ..Default::default()
@@ -606,6 +607,7 @@ impl App {
                 s.login(r.clone(), Some(id(p)?))?;
                 immediate = false;
             }
+            "antigravity" => s.connect_antigravity(&text(&p["path"])?)?,
             "import" => {
                 let provider =
                     serde_json::from_value(json!(text(&p["provider"])?.to_ascii_lowercase()))

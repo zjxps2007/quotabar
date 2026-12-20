@@ -2,6 +2,7 @@
 //! results. A cancelled request may finish rotating a credential after a reconnect.
 use super::errors;
 use crate::{
+    antigravity,
     claude::connection,
     codex_sessions::managed::ManagedAccounts,
     credentials::{Platform, Provider},
@@ -24,7 +25,7 @@ use std::{
         mpsc::{self, Receiver, Sender},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use uuid::Uuid;
 use windows_sys::Win32::UI::Shell::{FOLDERID_LocalAppData, FOLDERID_Profile};
@@ -60,7 +61,7 @@ impl Paths {
     }
     fn defaults(&self) -> Value {
         json!({"codex":self.codex.join("auth.json"),"claude":self.claude,
-               "gemini":self.home.join(".gemini").join("oauth_creds.json")})
+               "antigravity":known_folder(&FOLDERID_LocalAppData).map(|p| p.join("agy/bin/agy.exe"))})
     }
 }
 
@@ -77,12 +78,18 @@ struct Job {
 }
 enum Fetch {
     Claude(PathBuf, PathBuf),
+    Antigravity(PathBuf),
     Managed(Arc<ManagedAccounts>, Uuid, String),
-    Imported(Operation, Zeroizing<Vec<u8>>),
+    Imported(Zeroizing<Vec<u8>>),
 }
 impl Fetch {
     fn run(self, cancel: &AtomicBool) -> Result<Value> {
         let bytes = match self {
+            Self::Antigravity(path) => {
+                return antigravity::fetch(&path, cancel)
+                    .map(antigravity::windows_view)
+                    .map_err(|e| e.message().into());
+            }
             Self::Claude(root, path) => {
                 let usage = connection::fetch(&root, &path).map_err(errors::claude)?;
                 serde_json::to_vec(&usage).map_err(|_| errors::INVALID)?
@@ -90,8 +97,8 @@ impl Fetch {
             Self::Managed(owner, id, identity) => owner
                 .fetch(id, &identity, cancel)
                 .map_err(errors::managed)?,
-            Self::Imported(op, auth) => {
-                let query = Query::new(op, &auth, Platform::Windows, 20.)
+            Self::Imported(auth) => {
+                let query = Query::new(Operation::Codex, &auth, Platform::Windows, 20.)
                     .map_err(provider_http::Failure::Query);
                 query
                     .and_then(|q| provider_http::run(q, cancel, None))
@@ -125,6 +132,8 @@ pub(super) struct Store {
     paths: Paths,
     pub settings: Settings,
     snapshots: Map<String, Value>,
+    cli_snapshot: Option<(String, Value)>,
+    last_cli_refresh: Option<Instant>,
     errors: HashMap<String, String>,
     pub message: Option<String>,
     activity: Option<Value>,
@@ -173,6 +182,8 @@ impl Store {
             paths: Paths::new()?,
             settings,
             snapshots,
+            cli_snapshot: None,
+            last_cli_refresh: None,
             message,
             sessions,
             errors: HashMap::new(),
@@ -195,10 +206,17 @@ impl Store {
     }
 
     pub fn state(&self, startup: &str, update: Value) -> Value {
-        json!({"settings":self.settings,"snapshots":self.snapshots,"errors":self.errors,
+        let mut state = json!({"settings":self.settings,"snapshots":self.snapshots,"errors":self.errors,
              "loading":self.settings.accounts.iter().filter(|a|self.requests.contains_key(&a.id)).map(|a| &a.id).collect::<Vec<_>>(),
              "message":self.message,"demo":false,"activity":self.activity,"scanning":self.scan_cancel.is_some(),
-             "loggingIn":self.logging_in(),"dataDirectory":self.root,"defaultPaths":self.paths.defaults(),"launchAtLogin":startup,"appUpdate":update})
+             "loggingIn":self.logging_in(),"dataDirectory":self.root,"defaultPaths":self.paths.defaults(),"launchAtLogin":startup,"appUpdate":update});
+        if let Some(accounts) = state["settings"]["accounts"].as_array_mut() {
+            accounts.retain(|a| a["provider"] != "gemini");
+        }
+        if let Some((id, quota)) = &self.cli_snapshot {
+            state["snapshots"][id] = quota.clone();
+        }
+        state
     }
     fn save_snapshots(&self) -> Result<()> {
         snapshots::save(
@@ -223,17 +241,38 @@ impl Store {
         Ok(())
     }
     fn cancel(&mut self, id: &str) {
+        if self
+            .cli_snapshot
+            .as_ref()
+            .is_some_and(|(account, _)| account == id)
+        {
+            self.cli_snapshot = None;
+        }
+        if self
+            .settings
+            .accounts
+            .iter()
+            .any(|account| account.id == id && account.provider == Provider::Antigravity)
+        {
+            self.last_cli_refresh = None;
+        }
         if let Some(token) = self.requests.remove(id) {
             token.store(true, Ordering::Release);
         }
     }
     pub fn edit(&mut self, id: &str, name: &str, enabled: bool, tray: bool) -> Result<()> {
+        let reenabled_cli = enabled
+            && self.settings.accounts.iter().any(|account| {
+                account.id == id && account.provider == Provider::Antigravity && !account.enabled
+            });
         let mut next = self.settings.clone();
         next.edit(id, name, enabled, tray)
             .map_err(errors::settings)?;
         self.commit(next)?;
         if !enabled {
             self.cancel(id);
+        } else if reenabled_cli {
+            self.refresh(Some(id), None, false);
         }
         Ok(())
     }
@@ -267,8 +306,35 @@ impl Store {
         replacing: Option<&str>,
         reply: Option<Reply>,
     ) -> Result<()> {
+        if provider != Provider::Codex {
+            return Err(if provider == Provider::Gemini {
+                antigravity::RETIRED_GEMINI
+            } else {
+                errors::UNKNOWN
+            }
+            .into());
+        }
         let id = self.connect(accounts::Source::File { provider, path }, replacing)?;
         self.refresh(Some(&id), reply, false);
+        Ok(())
+    }
+    pub fn connect_antigravity(&mut self, path: &str) -> Result<()> {
+        let approved = antigravity::approved_path(Path::new(path)).map_err(|e| e.message())?;
+        let approved = approved.to_str().ok_or(errors::INVALID)?;
+        let mut next = self.settings.clone();
+        next.connect(
+            Provider::Antigravity,
+            antigravity::LABEL.into(),
+            antigravity::SESSION.into(),
+            approved.into(),
+            false,
+        )
+        .map_err(errors::settings)?;
+        let id = next.accounts.last().expect("connected CLI").id.clone();
+        self.commit(next)?;
+        self.cancel(&id);
+        self.errors.remove(&id);
+        self.refresh(Some(&id), None, false);
         Ok(())
     }
     pub fn connect_claude(
@@ -316,6 +382,7 @@ impl Store {
             .iter()
             .find(|a| a.id == id)
             .ok_or(errors::UNKNOWN)?;
+        let cli = account.provider == Provider::Antigravity;
         if account.provider == Provider::Claude {
             let directory = connection::profile_directory(
                 &self.root,
@@ -337,6 +404,11 @@ impl Store {
         next.remove(id);
         self.commit(next)?;
         self.cancel(id);
+        if cli {
+            self.errors.remove(id);
+            self.last_cli_refresh = None;
+            return Ok(());
+        }
         let guid = Uuid::parse_str(id).map_err(|_| errors::UNKNOWN)?;
         self.sessions.invalidate(guid);
         vault::delete(&self.root.join("Credentials"), guid).map_err(errors::file)?;
@@ -349,7 +421,21 @@ impl Store {
         let mut reply = reply;
         if !self.quitting && !self.paused {
             for a in &self.settings.accounts {
-                if a.enabled && id.is_none_or(|v| v == a.id) && !self.requests.contains_key(&a.id) {
+                if a.enabled
+                    && a.provider != Provider::Gemini
+                    && id.is_none_or(|v| v == a.id)
+                    && !self.requests.contains_key(&a.id)
+                {
+                    if a.provider == Provider::Antigravity {
+                        if self
+                            .last_cli_refresh
+                            .is_some_and(|t| t.elapsed() < antigravity::MIN_INTERVAL)
+                        {
+                            continue;
+                        }
+                        self.last_cli_refresh = Some(Instant::now());
+                        self.cli_snapshot = None;
+                    }
                     let token = Cancel::default();
                     self.requests.insert(a.id.clone(), token.clone());
                     self.queue.push_back(Job {
@@ -377,23 +463,18 @@ impl Store {
         let id = Uuid::parse_str(&a.id).map_err(|_| errors::UNKNOWN)?;
         match a.provider {
             Provider::Claude => Ok(Fetch::Claude(self.root.clone(), path.into())),
+            Provider::Antigravity => Ok(Fetch::Antigravity(path.into())),
+            Provider::Gemini => Err(antigravity::RETIRED_GEMINI.into()),
             Provider::Codex if a.app_managed_login => Ok(Fetch::Managed(
                 self.sessions.clone(),
                 id,
                 a.identity.clone(),
             )),
-            provider => {
+            Provider::Codex => {
                 // Imported credentials may update the vault. Do this on the same thread as remove/reconnect.
-                let auth = accounts::imported(&self.root, id, provider, path, &a.identity)
+                let auth = accounts::imported(&self.root, id, Provider::Codex, path, &a.identity)
                     .map_err(errors::settings)?;
-                Ok(Fetch::Imported(
-                    if provider == Provider::Gemini {
-                        Operation::Gemini
-                    } else {
-                        Operation::Codex
-                    },
-                    auth,
-                ))
+                Ok(Fetch::Imported(auth))
             }
         }
     }
@@ -429,9 +510,14 @@ impl Store {
             self.requests.remove(&id);
             if !job.cancel.load(Ordering::Acquire) && !self.quitting {
                 let result = result.and_then(|value| {
-                    self.snapshots.insert(id.clone(), value);
                     self.errors.remove(&id);
-                    self.save_snapshots()
+                    if job.account.provider == Provider::Antigravity {
+                        self.cli_snapshot = Some((id.clone(), value));
+                        Ok(())
+                    } else {
+                        self.snapshots.insert(id.clone(), value);
+                        self.save_snapshots()
+                    }
                 });
                 if let Err(e) = result {
                     self.errors.insert(id, e);
@@ -610,6 +696,8 @@ impl Store {
         changed
     }
     pub fn suspend(&mut self) {
+        self.cli_snapshot = None;
+        self.last_cli_refresh = None;
         for token in self.requests.values() {
             token.store(true, Ordering::Release);
         }

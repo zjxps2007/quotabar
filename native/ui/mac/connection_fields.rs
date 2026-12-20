@@ -217,6 +217,10 @@ impl ConnectionFields {
     pub fn hide_path(&self) {
         self.path.clip.setHidden(true);
     }
+
+    pub fn hide_alias(&self) {
+        self.alias.clip.setHidden(true);
+    }
 }
 
 pub struct AccountSearch {

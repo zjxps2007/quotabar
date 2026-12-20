@@ -631,7 +631,7 @@ impl Dashboard {
                         Layout::left_to_right(Align::Center),
                         |ui| {
                             ui.spacing_mut().item_spacing.x = 10.;
-                            for a in ["Codex", "Claude", "Gemini"] {
+                            for a in ["Codex", "Claude", "Antigravity"] {
                                 self.assets.logo(ui, a, 44.);
                             }
                         },
@@ -639,7 +639,7 @@ impl Dashboard {
                     ui.add_space(15.);
                     const TITLE: &str = "첫 번째 계정을 연결하세요";
                     const DESCRIPTION: &str =
-                        "Codex, Claude, Gemini의 잔여량을 나란히 확인할 수 있습니다.";
+                        "Codex, Claude, Antigravity의 잔여량을 나란히 확인할 수 있습니다.";
                     #[cfg(windows)]
                     {
                         // WPF centers the stack and left-aligns both TextBlocks inside it.
@@ -797,9 +797,16 @@ impl Dashboard {
         } else {
             for w in a.windows() {
                 ui.add_space(17.);
-                let n = w["remaining"].as_f64().unwrap_or(0.);
+                let ratio = w["remaining"].as_f64();
+                let n = ratio.unwrap_or(0.);
                 let percent = n.round();
-                let tint = if n <= 20. {
+                let low = ratio.is_some_and(|n| n <= 20.);
+                let remaining = match (ratio, w["remainingAmount"].as_f64()) {
+                    (Some(_), _) => format!("{percent}% 남음"),
+                    (None, Some(amount)) => format!("{} 남음", quotabar::tray::format_amount(amount)),
+                    (None, None) => "—".into(),
+                };
+                let tint = if low {
                     p.warning
                 } else {
                     p.tint(a.provider)
@@ -807,24 +814,29 @@ impl Dashboard {
                 ui.horizontal(|ui| {
                     system_label(ui, text(w, "title", ""), 11., false, p.muted);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let percent = format!("{percent}% 남음");
-                        let color = if n <= 20. { p.warning } else { p.ink };
+                        let color = if low { p.warning } else { p.ink };
                         #[cfg(target_os = "macos")]
-                        if crate::mac_text::quota_percent(ui, &percent, color).is_some() {
+                        if ratio.is_some() && crate::mac_text::quota_percent(ui, &remaining, color).is_some() {
                             return;
                         }
-                        label(ui, percent, 11., true, color);
+                        label(ui, &remaining, 11., true, color);
                     });
                 });
                 ui.add_space(if MAC { 6. } else { 7. });
                 let (r, res) =
                     ui.allocate_exact_size(vec2(ui.available_width(), 5.), Sense::hover());
                 res.widget_info(|| {
-                    let spoken = if MAC { n.trunc() } else { percent };
+                    let title = text(w, "title", "");
+                    let spoken = match ratio {
+                        Some(_) if MAC => format!("{} 퍼센트", n.trunc()),
+                        Some(_) => format!("{percent} 퍼센트"),
+                        None if remaining == "—" => "미확인".into(),
+                        None => remaining.clone(),
+                    };
                     WidgetInfo::labeled(
                         WidgetType::ProgressIndicator,
                         true,
-                        format!("{} 잔여량 {spoken} 퍼센트", text(w, "title", "")),
+                        format!("{title} 잔여량 {spoken}"),
                     )
                 });
                 // Preserve the section's fractional StackPanel origin when
@@ -853,6 +865,7 @@ impl Dashboard {
                     );
                 }
                 let reset = match local_date(&w["resetAt"]) {
+                    None if w["resetDescription"].is_string() => w["resetDescription"].as_str().map(str::to_owned),
                     None if MAC => None,
                     None => Some("리셋 시간 미제공".into()),
                     Some(d) if d <= Local::now() => Some("리셋 시간 경과 · 새로고침 필요".into()),
