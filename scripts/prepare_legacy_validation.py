@@ -92,6 +92,8 @@ def adapt_provider_comparisons(root):
     update("macos/scripts/monitor_providers.py",
            ('        ("gemini", gemini, GEMINI, [40, 90, 100], UNSUPPORTED),\n', ''),
            ('                        "assist 200", "gemini 200", "assist 200", "gemini 403", "assist 200", "gemini 200",\n', ''))
+    update("macos/scripts/dashboard-ui-driver.m",
+           ('@[@"전체 Provider", @"Gemini"]', '@[@"전체 Provider", @"Codex", @"Claude"]'))
     update("macos/scripts/dashboard_actions.py",
            ('            for previous, provider in (("전체 Provider", "Gemini"), ("Gemini", "전체 Provider")):',
             '            third_provider = "Antigravity" if executable == dashboard.APP else "Gemini"\n'
