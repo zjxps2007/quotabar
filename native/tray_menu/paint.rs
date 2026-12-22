@@ -387,6 +387,7 @@ impl Graphics {
                 periods,
                 uncertain,
                 loading,
+                quota_hidden,
             } => {
                 let height = r.height as f32 - 8.;
                 let ink = if selected && p.hc {
@@ -407,18 +408,15 @@ impl Graphics {
                     true,
                 );
                 self.shape([12., 13., 30., 30.], 8., 0xffffffff, false);
-                if provider == "Antigravity" {
-                    self.text("A", 15., [21., 16., 18., 23.], 0xff2d65ca, true, false);
-                } else {
-                    let idx = match provider.as_str() {
-                        "Claude" => 1,
-                        "Gemini" => 2,
-                        _ => 0,
-                    };
-                    let inset = if idx == 1 { 4 } else { 2 };
-                    let size = 30 - 2 * inset;
-                    self.provider_logo(idx, 12 + inset, 13 + inset, size);
-                }
+                let idx = match provider.as_str() {
+                    "Claude" => 1,
+                    "Gemini" => 2,
+                    "Antigravity" => 3,
+                    _ => 0,
+                };
+                let inset = if idx == 1 { 4 } else { 2 };
+                let size = 30 - 2 * inset;
+                self.provider_logo(idx, 12 + inset, 13 + inset, size);
                 self.text(provider, 12., [52., 9., 150., 20.], ink, true, false);
                 self.text(name, 10., [52., 30., 263., 17.], p.muted, false, false);
                 self.text(
@@ -439,6 +437,8 @@ impl Graphics {
                     self.text(
                         if *uncertain {
                             "사용량을 확인할 수 없습니다"
+                        } else if *quota_hidden {
+                            crate::antigravity::HIDDEN_QUOTA_MESSAGE
                         } else {
                             "첫 사용량을 기다리고 있어요"
                         },
@@ -565,10 +565,11 @@ impl Graphics {
     }
 }
 thread_local! {
-    static LOGOS: [Option<Owned<GpBitmap>>; 3] = [
+    static LOGOS: [Option<Owned<GpBitmap>>; 4] = [
         include_bytes!("../../shared/assets/CodexLogo.png").as_slice(),
         include_bytes!("../../windows/assets/ClaudeLogo.png").as_slice(),
         include_bytes!("../../shared/assets/GeminiLogo.png").as_slice(),
+        include_bytes!("../../shared/assets/AntigravityLogo.png").as_slice(),
     ].map(|bytes| load_logo(bytes).ok());
 }
 impl Graphics {

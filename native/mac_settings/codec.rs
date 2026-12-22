@@ -95,6 +95,7 @@ pub(super) fn decode(data: &[u8]) -> Result<Settings, Error> {
 #[test]
 fn current_cli_session_round_trips_outside_legacy_accounts() {
     let mut settings = Settings::default();
+    assert!(!settings.hide_antigravity_claude_gpt);
     settings.accounts.push(Settings::new_account(
         Provider::Claude, "profile", "Claude", "/Users/test/.claude",
     ));
@@ -104,12 +105,15 @@ fn current_cli_session_round_trips_outside_legacy_accounts() {
         crate::antigravity::LABEL,
         "/Users/test/.local/bin/agy",
     ));
+    settings.hide_antigravity_claude_gpt = true;
     let encoded = crate::antigravity::stored_settings(&settings).unwrap();
     assert_eq!(decode(&encoded).unwrap(), settings);
     let mut disk: serde_json::Value = serde_json::from_slice(&encoded).unwrap();
     assert_eq!(disk["accounts"].as_array().unwrap().len(), 1);
     disk.as_object_mut().unwrap().remove("antigravityCliAccount");
+    disk.as_object_mut().unwrap().remove("hideAntigravityClaudeGpt");
     let legacy = decode(&serde_json::to_vec(&disk).unwrap()).unwrap();
     assert_eq!(legacy.accounts.len(), 1);
     assert_eq!(legacy.accounts[0].provider, Provider::Claude);
+    assert!(!legacy.hide_antigravity_claude_gpt);
 }

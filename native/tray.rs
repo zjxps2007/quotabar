@@ -1,3 +1,4 @@
+use crate::antigravity::{HIDDEN_QUOTA_MESSAGE, QUOTA_HIDDEN};
 use serde::{Deserialize, Serialize};
 mod dashboard_state;
 pub use dashboard_state::mac_dashboard_popover;
@@ -22,6 +23,10 @@ pub struct State {
 }
 
 impl Account {
+    fn quota_hidden(&self) -> bool {
+        self.state.as_deref() == Some(QUOTA_HIDDEN)
+    }
+
     fn lowest(&self) -> Option<f64> {
         self.remaining
             .iter()
@@ -39,7 +44,7 @@ impl Account {
     }
     fn mac_attention(&self) -> bool {
         self.error
-            || self.lowest().is_none()
+            || (self.lowest().is_none() && !self.quota_hidden())
             || matches!(
                 self.state.as_deref(),
                 Some("waiting" | "stale" | "disconnected" | "api-routed")
@@ -78,7 +83,7 @@ pub fn windows(state: &State) -> WindowsSummary {
         .collect();
     let lowest = visible.iter().filter_map(|a| a.lowest()).reduce(f64::min);
     let uncertain = visible.iter().any(|a| a.windows_attention());
-    let missing = visible.iter().any(|a| a.lowest().is_none());
+    let missing = visible.iter().any(|a| a.lowest().is_none() && !a.quota_hidden());
     let text = lowest
         .map(|n| n.round().to_string())
         .unwrap_or_else(|| if uncertain { "!" } else { "—" }.to_owned());
@@ -89,12 +94,15 @@ pub fn windows(state: &State) -> WindowsSummary {
     if lowest.is_some() {
         tooltip.push_str(&format!(" · 최소 잔여 {text}%"));
     } else {
+        tooltip.push_str(" · ");
         tooltip.push_str(if visible.is_empty() {
-            " · 표시할 계정 없음"
+            "표시할 계정 없음"
         } else if uncertain {
-            " · 연결 확인 필요"
+            "연결 확인 필요"
+        } else if !missing {
+            HIDDEN_QUOTA_MESSAGE
         } else {
-            " · 사용량 조회 대기"
+            "사용량 조회 대기"
         });
     }
     if uncertain {
@@ -106,9 +114,9 @@ pub fn windows(state: &State) -> WindowsSummary {
         let name = clip_utf16(&a.name.replace(['\r', '\n'], " "), 18);
         let percent = a
             .lowest()
-            .map(|n| n.round().to_string())
-            .unwrap_or_else(|| "—".into());
-        tooltip.push_str(&format!("\n{} {name}: {percent}%", a.provider));
+            .map(|n| format!("{}%", n.round()))
+            .unwrap_or_else(|| if a.quota_hidden() { HIDDEN_QUOTA_MESSAGE } else { "—%" }.into());
+        tooltip.push_str(&format!("\n{} {name}: {percent}", a.provider));
     }
     WindowsSummary {
         text,
@@ -175,11 +183,15 @@ fn mac_popover_view(source: MacPopoverSource) -> serde_json::Value {
     let mut accounts = Vec::with_capacity(source.accounts.len());
     for entry in source.accounts {
         if entry.enabled && entry.visible {
-            cards.push(json!({
+            let mut card = json!({
                 "provider": entry.provider, "name": entry.name, "windows": entry.windows,
                 "loading": entry.loading, "error": entry.error,
                 "stale": entry.error || entry.state.as_deref() == Some("stale"),
-            }));
+            });
+            if entry.state.as_deref() == Some(QUOTA_HIDDEN) {
+                card[QUOTA_HIDDEN] = json!(true);
+            }
+            cards.push(card);
         }
         accounts.push(Account {
             provider: entry.provider,
@@ -264,7 +276,7 @@ pub fn mac(state: &State) -> MacSummary {
     )];
     for a in &visible {
         let value = a.lowest().map_or_else(
-            || "잔여량 확인 중".to_owned(),
+            || if a.quota_hidden() { HIDDEN_QUOTA_MESSAGE } else { "잔여량 확인 중" }.into(),
             |n| {
                 format!(
                     "{}% 남음{}",

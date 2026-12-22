@@ -63,6 +63,9 @@ enum Command {
     ScanLogs {
         _0: bool,
     },
+    HideAntigravityClaudeGpt {
+        _0: bool,
+    },
     MenuBarVisibility {
         _0: AccountId,
         _1: bool,
@@ -356,6 +359,9 @@ impl Store {
                     self.state.borrow_mut().report =
                         Some(json!({"days":[],"scannedFiles":0,"warnings":[]}));
                 }
+            }
+            HideAntigravityClaudeGpt { _0: hidden } => {
+                self.edit(Edit::HideAntigravityClaudeGpt { hidden });
             }
             MenuBarVisibility {
                 _0: id,

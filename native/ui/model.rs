@@ -66,6 +66,9 @@ pub struct Account {
 impl Account {
     pub fn quota_message(&self) -> &'static str {
         let state = text(&self.snapshot, "state", "");
+        if state == quotabar::antigravity::QUOTA_HIDDEN {
+            return quotabar::antigravity::HIDDEN_QUOTA_MESSAGE;
+        }
         if MAC {
             return match state {
                 "api-routed" => "API 연결 세션은 구독 quota를 제공하지 않습니다.",

@@ -133,6 +133,8 @@ pub(crate) struct Settings {
     pub(crate) auto_refresh: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) automatic_updates: Option<bool>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) hide_antigravity_claude_gpt: bool,
     scan_local_logs: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) appearance: Option<Appearance>,
@@ -154,6 +156,7 @@ impl Default for Settings {
             refresh_seconds: 300,
             auto_refresh: None,
             automatic_updates: None,
+            hide_antigravity_claude_gpt: false,
             scan_local_logs: true,
             appearance: None,
             show_dock_icon: None,
@@ -325,6 +328,9 @@ pub(crate) enum Edit {
     ScanLocalLogs {
         enabled: bool,
     },
+    HideAntigravityClaudeGpt {
+        hidden: bool,
+    },
     Toggle {
         id: AccountId,
     },
@@ -460,6 +466,9 @@ pub(crate) fn apply(
             let changed = settings.scan_local_logs != enabled;
             settings.scan_local_logs = enabled;
             changed
+        }
+        Edit::HideAntigravityClaudeGpt { hidden } => {
+            std::mem::replace(&mut settings.hide_antigravity_claude_gpt, hidden) != hidden
         }
         Edit::Toggle { id } => {
             index = settings.index(id);

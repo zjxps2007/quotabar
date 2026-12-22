@@ -8,6 +8,8 @@ use crate::mac_text::{PreferredFont, preferred_label};
 use crate::account_text::AccountField;
 use crate::account_text::{contains_query, email_matches_alias};
 
+const CLAUDE_GPT_PREFERENCE: &str = "hideAntigravityClaudeGpt";
+
 fn provider_filter(ui: &mut Ui, filter: &mut String, width: f32) {
     let providers = ["전체 Provider", "Codex", "Claude", "Antigravity"];
     let selected = providers
@@ -556,9 +558,13 @@ impl Dashboard {
         }
         self.state.raw["settings"][key] = value;
         let s = &self.state.raw["settings"];
-        self.wire.action("preferences",json!({"seconds":s["refreshSeconds"].as_i64().unwrap_or(300),"autoRefresh":s["autoRefresh"].as_bool().unwrap_or(true),
+        let mut options = json!({"seconds":s["refreshSeconds"].as_i64().unwrap_or(300),"autoRefresh":s["autoRefresh"].as_bool().unwrap_or(true),
             "theme":text(s,"appearance","system"),"scan":s["scanLocalLogs"].as_bool().unwrap_or(true),"taskbar":s["showTaskbarIcon"].as_bool().unwrap_or(true),
-            "trayDisplay":text(s,"trayDisplayMode","remaining"),"automaticUpdates":s["automaticUpdates"].as_bool().unwrap_or(true)}));
+            "trayDisplay":text(s,"trayDisplayMode","remaining"),"automaticUpdates":s["automaticUpdates"].as_bool().unwrap_or(true)});
+        if key == CLAUDE_GPT_PREFERENCE {
+            options[key] = s[key].clone();
+        }
+        self.wire.action("preferences", options);
     }
     fn preview(&self, p: Palette, ui: &mut Ui) {
         let native = quotabar::tray::State {
@@ -741,6 +747,13 @@ impl Dashboard {
             if scan_toggle.clicked(){self.preference("scanLocalLogs","scanLogs",json!(!scan));}
             #[cfg(windows)]
             {ui.add_space(6.);caption(ui,scan_detail,p);}
+            if self.state.accounts.iter().any(|a| a.provider == "Antigravity") {
+                section_divider(ui);
+                let hidden = self.state.raw["settings"][CLAUDE_GPT_PREFERENCE] == true;
+                if toggle(ui, "Antigravity · Claude and GPT models 표시", !hidden, p.accent, p).clicked() {
+                    self.preference(CLAUDE_GPT_PREFERENCE, CLAUDE_GPT_PREFERENCE, json!(!hidden));
+                }
+            }
         });
         ui.add_space(20.);
         self.app_settings(ui, p);

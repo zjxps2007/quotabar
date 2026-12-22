@@ -1676,7 +1676,7 @@ pub fn named_toggle(
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
-const PROVIDER_MARKS: [(&str, &[u8], f32); 3] = [
+const PROVIDER_MARKS: [(&str, &[u8], f32); 4] = [
     (
         "Codex",
         include_bytes!("../../shared/assets/CodexLogo.png"),
@@ -1692,10 +1692,15 @@ const PROVIDER_MARKS: [(&str, &[u8], f32); 3] = [
         include_bytes!("../../shared/assets/GeminiLogo.png"),
         0.82,
     ),
+    (
+        "Antigravity",
+        include_bytes!("../../shared/assets/AntigravityLogo.png"),
+        1.,
+    ),
 ];
 
 pub struct Assets {
-    textures: [TextureHandle; 3],
+    textures: [TextureHandle; PROVIDER_MARKS.len()],
     #[cfg(windows)]
     bitmaps: windows_bitmaps::Cache,
 }
@@ -1723,15 +1728,10 @@ impl Assets {
     pub fn logo(&self, ui: &mut Ui, p: &str, size: f32) {
         let (r, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
         response.widget_info(|| WidgetInfo::labeled(WidgetType::Image, ui.is_enabled(), p));
-        if p == "Antigravity" {
-            let color = Color32::from_rgb(45, 101, 202);
-            ui.painter().circle_filled(r.center(), size * 0.42, color);
-            ui.painter().text(r.center(), Align2::CENTER_CENTER, "A", FontId::proportional(size * 0.46), Color32::WHITE);
-            return;
-        }
         let index = match p {
             "Claude" => 1,
             "Gemini" => 2,
+            "Antigravity" => 3,
             _ => 0,
         };
         let texture = &self.textures[index];

@@ -189,6 +189,8 @@ pub struct Settings {
     pub appearance: String,
     pub show_taskbar_icon: bool,
     pub tray_display_mode: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hide_antigravity_claude_gpt: bool,
 }
 
 impl Default for Settings {
@@ -203,6 +205,7 @@ impl Default for Settings {
             appearance: "system".into(),
             show_taskbar_icon: true,
             tray_display_mode: "remaining".into(),
+            hide_antigravity_claude_gpt: false,
         }
     }
 }
@@ -247,6 +250,9 @@ impl Settings {
                 }
                 "autorefresh" => settings.auto_refresh = serde_json::from_str(value)?,
                 "automaticupdates" => settings.automatic_updates = serde_json::from_str(value)?,
+                "hideantigravityclaudegpt" => {
+                    settings.hide_antigravity_claude_gpt = serde_json::from_str(value)?
+                }
                 "scanlocallogs" => settings.scan_local_logs = serde_json::from_str(value)?,
                 "appearance" => {
                     settings.appearance =
@@ -323,6 +329,9 @@ impl Settings {
         self.tray_display_mode = mode;
         self.auto_refresh = options.auto_refresh.unwrap_or(self.auto_refresh);
         self.automatic_updates = options.automatic_updates.unwrap_or(self.automatic_updates);
+        self.hide_antigravity_claude_gpt = options
+            .hide_antigravity_claude_gpt
+            .unwrap_or(self.hide_antigravity_claude_gpt);
         Ok(())
     }
 
@@ -395,11 +404,33 @@ pub struct Preferences {
     tray_display: Option<String>,
     auto_refresh: Option<bool>,
     automatic_updates: Option<bool>,
+    hide_antigravity_claude_gpt: Option<bool>,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn antigravity_visibility_preserves_saved_choices_and_defaults_to_visible() {
+        let mut settings = Settings::read(b"{}").unwrap();
+        assert!(!settings.hide_antigravity_claude_gpt);
+        let mut preferences = serde_json::json!({
+            "seconds": 300, "theme": "system", "scan": true, "taskbar": true,
+            "hideAntigravityClaudeGpt": true,
+        });
+        settings.preferences(serde_json::from_value(preferences.clone()).unwrap()).unwrap();
+        let saved = serde_json::to_vec(&settings).unwrap();
+        let mut settings = Settings::read(&saved).unwrap();
+        preferences.as_object_mut().unwrap().remove("hideAntigravityClaudeGpt");
+        settings.preferences(serde_json::from_value(preferences.clone()).unwrap()).unwrap();
+        assert!(settings.hide_antigravity_claude_gpt);
+
+        preferences["hideAntigravityClaudeGpt"] = false.into();
+        settings.preferences(serde_json::from_value(preferences).unwrap()).unwrap();
+        let saved = serde_json::to_vec(&settings).unwrap();
+        assert!(!Settings::read(&saved).unwrap().hide_antigravity_claude_gpt);
+    }
 
     #[test]
     fn cli_session_has_a_separate_rollback_compatible_disk_field() {

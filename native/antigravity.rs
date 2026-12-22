@@ -16,6 +16,14 @@ pub(crate) const LABEL: &str = "현재 CLI 세션";
 pub(crate) const RETIRED_GEMINI: &str =
     "Gemini 조회가 종료되었습니다. Antigravity CLI를 연결하세요.";
 pub(crate) const MIN_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
+pub const QUOTA_HIDDEN: &str = "quotaHidden";
+pub const HIDDEN_QUOTA_MESSAGE: &str = "표시할 사용량 한도가 없습니다";
+
+pub(crate) fn is_claude_gpt_window(id: &str, title: &str) -> bool {
+    // The CLI publishes 3p-* bucket IDs for the shared Claude/GPT group.
+    let group = title.split_once(" · ").map_or(title, |(group, _)| group);
+    id.starts_with("3p-") || group.eq_ignore_ascii_case("Claude and GPT models")
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -202,6 +210,21 @@ mod tests {
             .err(),
             Some(Error::Schema)
         );
+    }
+
+    #[test]
+    fn only_claude_gpt_windows_match_the_display_filter() {
+        let data = report(json!([
+            {"name":"Gemini Models","buckets":[{"id":"gemini-5h","window":"5h"}]},
+            {"name":"Claude and GPT models","buckets":[{"id":"new-weekly","window":"weekly"}]},
+            {"name":"Third-party models","buckets":[{"id":"3p-5h","window":"5h"}]}
+        ]));
+        let windows = parse(&data).unwrap();
+        let hidden: Vec<_> = windows.iter()
+            .filter(|window| is_claude_gpt_window(&window.id, &window.title))
+            .map(|window| window.id.as_str())
+            .collect();
+        assert_eq!(hidden, ["new-weekly", "3p-5h"]);
     }
 
     #[cfg(target_os = "macos")]

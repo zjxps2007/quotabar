@@ -24,7 +24,7 @@ use std::{
 };
 use zeroize::Zeroizing;
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Window {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -39,7 +39,7 @@ pub struct Window {
     reset_description: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
     fetched_at: f64,
@@ -85,6 +85,15 @@ fn date(value: &Value) -> Option<f64> {
 }
 
 impl Snapshot {
+    pub(super) fn hide_claude_gpt(&mut self) {
+        self.windows.retain(|window| {
+            !antigravity::is_claude_gpt_window(window.id.as_deref().unwrap_or_default(), &window.title)
+        });
+        if self.windows.is_empty() {
+            self.state = Some(antigravity::QUOTA_HIDDEN.into());
+        }
+    }
+
     pub(super) fn preview(provider: Provider, now: f64, remaining: f64, plan: &str) -> Self {
         let titles = if provider == Provider::Gemini {
             ["Pro", "Flash"]

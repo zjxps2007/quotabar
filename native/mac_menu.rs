@@ -125,16 +125,10 @@ fn image(data: &[u8], size: NSSize) -> Option<Retained<NSImage>> {
 }
 
 pub fn provider_image(provider: &str, size: f64) -> Option<Retained<NSImage>> {
-    if provider == "Antigravity" {
-        let icon = NSImage::imageWithSystemSymbolName_accessibilityDescription(
-            &s("a.circle.fill"), Some(&s("Antigravity")),
-        )?;
-        icon.setSize(NSSize::new(size, size));
-        return Some(icon);
-    }
     let bytes: &[u8] = match provider {
         "Claude" => include_bytes!("../shared/assets/ClaudeLogo.svg"),
         "Gemini" => include_bytes!("../shared/assets/GeminiLogo.png"),
+        "Antigravity" => include_bytes!("../shared/assets/AntigravityLogo.png"),
         _ => include_bytes!("../shared/assets/CodexLogo.png"),
     };
     image(bytes, NSSize::new(size, size))
@@ -1058,7 +1052,11 @@ impl View<'_> {
         let mut top = y + header.height + 8.;
         if periods(a).is_empty() {
             self.label(
-                "데이터 대기 중",
+                if a[crate::antigravity::QUOTA_HIDDEN] == true {
+                    crate::antigravity::HIDDEN_QUOTA_MESSAGE
+                } else {
+                    "데이터 대기 중"
+                },
                 [0., top, 280., 18.],
                 10.,
                 false,

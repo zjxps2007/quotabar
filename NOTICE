@@ -21,6 +21,8 @@ DashboardView+Heatmap.swift layout, calendar grid, and tooltip presentation.
 Colors and provider symbols use QuotaBar's shared application theme.
 CodexLogo.png, ClaudeLogo.svg, and GeminiLogo.png are the unmodified provider
 logos from the upstream assets.
+AntigravityLogo.png is Google's full-color Antigravity icon from the official
+press assets at https://antigravity.google/press/.
 The data adapter uses QuotaBar's bounded local token reports without proxy ledgers.
 Codex browser sign-in now delegates to the locally installed official Codex CLI
 in an isolated temporary home. App-owned OAuth refresh and rotation persistence

@@ -60,10 +60,17 @@ pub(super) fn snapshot(state: &State, dashboard: bool, demo: bool) -> Vec<u8> {
     if !demo && settings.accounts.iter().any(|a| a.provider == Provider::Gemini) {
         settings.to_mut().accounts.retain(|a| a.provider != Provider::Gemini);
     }
+    let mut snapshots = Cow::Borrowed(&state.snapshots);
+    if settings.hide_antigravity_claude_gpt
+        && let Some(account) = settings.accounts.iter().find(|a| a.provider == Provider::Antigravity)
+        && let Some(snapshot) = snapshots.to_mut().get_mut(&account.id.0)
+    {
+        snapshot.hide_claude_gpt();
+    }
     serde_json::to_vec(&Event::State {
         _0: View {
             settings: &settings,
-            snapshots: &state.snapshots,
+            snapshots: &snapshots,
             errors: &state.errors,
             notes: &state.notes,
             loading: state.queue.loading().map(AccountId).collect(),

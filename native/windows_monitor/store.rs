@@ -214,7 +214,21 @@ impl Store {
             accounts.retain(|a| a["provider"] != "gemini");
         }
         if let Some((id, quota)) = &self.cli_snapshot {
-            state["snapshots"][id] = quota.clone();
+            let mut visible_quota = quota.clone();
+            if self.settings.hide_antigravity_claude_gpt
+                && let Some(windows) = visible_quota["windows"].as_array_mut()
+            {
+                windows.retain(|window| {
+                    !antigravity::is_claude_gpt_window(
+                        window["id"].as_str().unwrap_or_default(),
+                        window["title"].as_str().unwrap_or_default(),
+                    )
+                });
+                if windows.is_empty() {
+                    visible_quota["state"] = json!(antigravity::QUOTA_HIDDEN);
+                }
+            }
+            state["snapshots"][id] = visible_quota;
         }
         state
     }

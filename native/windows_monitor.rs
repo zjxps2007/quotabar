@@ -571,6 +571,7 @@ impl App {
                     ("trayDisplay", "trayDisplayMode"),
                     ("autoRefresh", "autoRefresh"),
                     ("automaticUpdates", "automaticUpdates"),
+                    ("hideAntigravityClaudeGpt", "hideAntigravityClaudeGpt"),
                 ] {
                     if let Some(v) = p.get(from) {
                         self.sample["settings"][to] = v.clone();

@@ -59,6 +59,7 @@ enum Item {
         periods: Vec<Period>,
         uncertain: bool,
         loading: bool,
+        quota_hidden: bool,
     },
     Divider,
     Dashboard,
@@ -164,6 +165,7 @@ impl Layout {
             }
             .to_owned();
             let snapshot = &v["snapshots"][id];
+            let quota_hidden = snapshot["state"] == crate::antigravity::QUOTA_HIDDEN;
             let uncertain = !v["errors"][id].is_null()
                 || matches!(
                     snapshot["state"].as_str(),
@@ -195,7 +197,7 @@ impl Layout {
                 })
                 .collect();
             let detail = if periods.is_empty() {
-                "데이터 대기 중".into()
+                if quota_hidden { crate::antigravity::HIDDEN_QUOTA_MESSAGE } else { "데이터 대기 중" }.into()
             } else {
                 periods
                     .iter()
@@ -226,6 +228,7 @@ impl Layout {
                     periods,
                     uncertain,
                     loading,
+                    quota_hidden,
                 },
             );
         }
