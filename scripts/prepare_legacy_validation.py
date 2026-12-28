@@ -150,6 +150,29 @@ def adapt_provider_comparisons(root):
             '        }\n'
             '        return visibleText(frame, op);'))
     update("macos/scripts/dashboard_actions.py",
+           ('class Controls:\n    def __init__(self, folder, child):',
+            'class Controls:\n'
+            '    def copy_text(self, label, after_selection=None):\n'
+            '        expected = {"text": label}\n'
+            '        # Retry the drag when the field editor misses tracking on a CI runner.\n'
+            '        for attempt in range(5):\n'
+            '            try:\n'
+            '                self.request("selectText", label)\n'
+            '                self.request("selectedText", expected=expected, timeout=2)\n'
+            '                if after_selection is not None:\n'
+            '                    after_selection()\n'
+            '                    self.request("selectedText", expected=expected, timeout=2)\n'
+            '                self.request("copySelection")\n'
+            '                return self.request("selectionClipboard", expected=expected, timeout=2)\n'
+            '            except TimeoutError:\n'
+            '                if attempt == 4:\n'
+            '                    raise\n\n'
+            '    def __init__(self, folder, child):'),
+           ('                controls.request("selectText", FILE_ERROR_TEXT)\n'
+            '                controls.request("selectedText", expected={"text": FILE_ERROR_TEXT})\n'
+            '                controls.request("copySelection")\n'
+            '                help_text["connectionErrorClipboard"] = controls.request("selectionClipboard")',
+            '                help_text["connectionErrorClipboard"] = controls.copy_text(FILE_ERROR_TEXT)'),
            ('            for previous, provider in (("전체 Provider", "Gemini"), ("Gemini", "전체 Provider")):',
             '            third_provider = "Antigravity" if executable == dashboard.APP else "Gemini"\n'
             '            for previous, provider in (("전체 Provider", "Claude"), ("Claude", "전체 Provider")):'),
@@ -173,22 +196,12 @@ def adapt_provider_comparisons(root):
             '                controls.request("copySelection")\n'
             '                observed[key + "Clipboard"] = controls.request("selectionClipboard")',
             '        def copy_selection(key, label, scene):\n'
-            '            expected = {"text": label}\n'
+            '            def capture_selection():\n'
+            '                capture(scene)\n'
+            '                observed[key + "SelectionStyle"] = controls.request("selectionStyle")\n'
+            '\n'
             '            try:\n'
-            '                # Retry the drag when the field editor misses tracking on a CI runner.\n'
-            '                for attempt in range(4):\n'
-            '                    try:\n'
-            '                        controls.request("selectText", label)\n'
-            '                        controls.request("selectedText", expected=expected, timeout=2)\n'
-            '                        capture(scene)\n'
-            '                        observed[key + "SelectionStyle"] = controls.request("selectionStyle")\n'
-            '                        controls.request("selectedText", expected=expected, timeout=2)\n'
-            '                        controls.request("copySelection")\n'
-            '                        observed[key + "Clipboard"] = controls.request("selectionClipboard", expected=expected, timeout=2)\n'
-            '                        return\n'
-            '                    except TimeoutError:\n'
-            '                        if attempt == 3:\n'
-            '                            raise'),
+            '                observed[key + "Clipboard"] = controls.copy_text(label, capture_selection)'),
            ('        for route in (*dashboard.ROUTES, "remove", "message",',
             '        common_routes = tuple(route for route in dashboard.ROUTES if route != "connect-gemini")\n'
             '        for route in (*common_routes, "remove", "message",'),
