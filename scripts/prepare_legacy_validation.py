@@ -101,6 +101,11 @@ def adapt_reference_activity(root, platform):
     if platform == "macos":
         replace_exact(root, "macos/Sources/UsageCore/UsageActivity.swift",
                       ("public static let weeks = 26", f"public static let weeks = {weeks}"))
+        replace_exact(root, "macos/Sources/QuotaBar/MonitorStore.swift",
+                      ("        let points = (0..<UsageActivity.historyDays).flatMap",
+                       "        let fromMonday = (Calendar.current.component(.weekday, from: now) + 5) % 7\n"
+                       "        let previewDays = (UsageActivity.weeks - 1) * 7 + fromMonday + 1\n"
+                       "        let points = (0..<previewDays).flatMap"))
         for name in ("ActivityView.swift", "Views.swift"):
             replace_exact(root, f"macos/Sources/QuotaBar/{name}", ("최근 26주", f"최근 {weeks}주"))
     else:
@@ -117,8 +122,15 @@ def adapt_provider_comparisons(root):
     def update(name, *changes):
         replace_exact(root, name, *changes)
 
+    weeks = activity_weeks()
     update("macos/scripts/compare_monitor.py",
-           ('("codex", "gemini")[index % 2]', '"codex"'))
+           ('("codex", "gemini")[index % 2]', '"codex"'),
+           ('    assert len(rows) == len(snapshots) == 4 and len(report["days"]) == 364',
+            '    assert len(rows) == len(snapshots) == 4'),
+           ('    today = date.fromisoformat(report["days"][0]["day"])',
+            '    today = date.fromisoformat(report["days"][0]["day"])\n'
+            f'    history_days = ({weeks} - 1) * 7 + today.weekday() + 1\n'
+            '    assert len(report["days"]) == history_days * 2'))
     update("macos/scripts/monitor_providers.py",
            ('        ("gemini", gemini, GEMINI, [40, 90, 100], UNSUPPORTED),\n', ''),
            ('                        "assist 200", "gemini 200", "assist 200", "gemini 403", "assist 200", "gemini 200",\n', ''))
@@ -161,7 +173,6 @@ def adapt_provider_comparisons(root):
                 '                            "Gemini Code Assist의 현재 지원 대상 조직 계정만 연결할 수 있습니다. 개인용 종료 및 서버 정책에 따라 조회가 거절될 수 있습니다.")), "Gemini 설명");\n'
                 '                        Save(owned, "connect-gemini");\n', ''),
                ('            const int expectedPairs = 28;', '            const int expectedPairs = 26;'))
-        weeks = activity_weeks()
         update("windows/tests/QuotaBar.Tests/DashboardLifecycle.cs",
                ("Each seeded 26-week calendar", f"Each seeded {weeks}-week calendar"),
                ("capturesValid &= cells >= 13;", f"capturesValid &= cells >= {(weeks + 1) // 2};"))
