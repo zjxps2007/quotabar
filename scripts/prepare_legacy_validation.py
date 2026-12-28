@@ -135,7 +135,20 @@ def adapt_provider_comparisons(root):
            ('        ("gemini", gemini, GEMINI, [40, 90, 100], UNSUPPORTED),\n', ''),
            ('                        "assist 200", "gemini 200", "assist 200", "gemini 403", "assist 200", "gemini 200",\n', ''))
     update("macos/scripts/dashboard-ui-driver.m",
-           ('@[@"전체 Provider", @"Gemini"]', '@[@"전체 Provider", @"Codex", @"Claude"]'))
+           ('@[@"전체 Provider", @"Gemini"]', '@[@"전체 Provider", @"Codex", @"Claude"]'),
+           ('        return visibleText([dir URLByAppendingPathComponent:@"frame.png"], op);',
+            '        NSURL *frame = [dir URLByAppendingPathComponent:@"frame.png"];\n'
+            '        if ([op isEqual:@"activityTotals"]) {\n'
+            '            // Read exact static text where the AppKit accessibility tree exposes it.\n'
+            '            BOOL claude = control(window, @"총 560 tokens", nil, YES) != nil;\n'
+            '            BOOL codex = control(window, @"총 810 tokens", nil, YES) != nil;\n'
+            '            if (claude && codex) return @{@"claude": @YES, @"codex": @YES};\n'
+            '            NSDictionary *visible = visibleText(frame, op);\n'
+            '            if ((claude || [visible[@"claude"] boolValue]) &&\n'
+            '                (codex || [visible[@"codex"] boolValue])) return @{@"claude": @YES, @"codex": @YES};\n'
+            '            return visible;\n'
+            '        }\n'
+            '        return visibleText(frame, op);'))
     update("macos/scripts/dashboard_actions.py",
            ('            for previous, provider in (("전체 Provider", "Gemini"), ("Gemini", "전체 Provider")):',
             '            third_provider = "Antigravity" if executable == dashboard.APP else "Gemini"\n'
