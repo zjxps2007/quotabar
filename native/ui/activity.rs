@@ -147,7 +147,7 @@ impl DaySelection {
 
 impl Dashboard {
     pub fn activity(&mut self, ui: &mut Ui, p: Palette, viewport_top: f32) {
-        let providers: Vec<_> = ["Claude", "Codex"]
+        let providers: Vec<_> = ["Claude", "Codex", "Antigravity"]
             .into_iter()
             .filter(|pr| self.state.accounts.iter().any(|a| a.provider == *pr))
             .collect();

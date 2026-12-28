@@ -12,7 +12,7 @@ use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSWorkspace};
 use objc2_foundation::{NSString, NSURL};
 use quotabar::{
     mac_login::{self, Attempt, Progress},
-    usage::Scanner,
+    usage::{Roots, Scanner, antigravity_roots},
 };
 use serde_json::{Value, json};
 use std::{
@@ -27,8 +27,8 @@ use std::{
 
 mod buttons;
 pub use buttons::{
-    ButtonLayout, button_alignment_size, draw_checkbox, draw_segments, draw_switch, popup_choice,
-    standard_button,
+    ButtonLayout, button_alignment_size, card_popup_choice, draw_checkbox, draw_segments,
+    draw_switch, popup_choice, standard_button,
 };
 mod banner;
 pub use banner::BannerLabel;
@@ -454,6 +454,7 @@ pub struct Local {
     running: Option<(Arc<AtomicBool>, ScanResult)>,
     last: Option<Instant>,
     roots: Vec<PathBuf>,
+    antigravity: Option<[PathBuf; 2]>,
 }
 impl Drop for Local {
     fn drop(&mut self) {
@@ -481,14 +482,21 @@ impl Local {
         );
         claude.sort();
         claude.dedup();
+        let antigravity = state
+            .accounts
+            .iter()
+            .any(|a| a.provider == "Antigravity")
+            .then(|| antigravity_roots(&home()));
+        let changed = claude != self.roots || antigravity != self.antigravity;
         let active = enabled && visible;
-        if !active || claude != self.roots {
+        if !active || changed {
             if let Some((cancel, _)) = &self.running {
                 cancel.store(true, Ordering::Relaxed);
             }
-            if self.roots != claude {
+            if changed {
                 self.last = None;
-                self.roots = claude.clone();
+                self.roots.clone_from(&claude);
+                self.antigravity.clone_from(&antigravity);
             }
             if !enabled {
                 state.report = Value::Null;
@@ -553,7 +561,17 @@ impl Local {
             let result = scanner
                 .lock()
                 .unwrap()
-                .scan(&codex, &claude, Utc::now(), &Zone, 182, &cancel)
+                .scan_roots(
+                    Roots {
+                        codex: &codex,
+                        claude: &claude,
+                        antigravity: antigravity.as_ref().map_or(&[], |roots| roots.as_slice()),
+                    },
+                    Utc::now(),
+                    &Zone,
+                    182,
+                    &cancel,
+                )
                 .and_then(|r| serde_json::to_value(r).map_err(std::io::Error::other));
             let _ = tx.send(result);
             wake.request_repaint();

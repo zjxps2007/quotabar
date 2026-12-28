@@ -1,7 +1,7 @@
 //! Windows monitor settings, including files written by the original .NET application.
 pub mod accounts;
 pub mod snapshots;
-use crate::{credentials::Provider, files, schedule};
+use crate::{antigravity::ClaudeGptDisplay, credentials::Provider, files, schedule};
 use serde::{
     Deserialize, Deserializer, Serialize,
     de::{self, MapAccess, Visitor},
@@ -191,6 +191,8 @@ pub struct Settings {
     pub tray_display_mode: String,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub hide_antigravity_claude_gpt: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub antigravity_claude_gpt_display: Option<ClaudeGptDisplay>,
 }
 
 impl Default for Settings {
@@ -206,6 +208,7 @@ impl Default for Settings {
             show_taskbar_icon: true,
             tray_display_mode: "remaining".into(),
             hide_antigravity_claude_gpt: false,
+            antigravity_claude_gpt_display: None,
         }
     }
 }
@@ -252,6 +255,9 @@ impl Settings {
                 "automaticupdates" => settings.automatic_updates = serde_json::from_str(value)?,
                 "hideantigravityclaudegpt" => {
                     settings.hide_antigravity_claude_gpt = serde_json::from_str(value)?
+                }
+                "antigravityclaudegptdisplay" => {
+                    settings.antigravity_claude_gpt_display = serde_json::from_str(value)?
                 }
                 "scanlocallogs" => settings.scan_local_logs = serde_json::from_str(value)?,
                 "appearance" => {
@@ -329,10 +335,17 @@ impl Settings {
         self.tray_display_mode = mode;
         self.auto_refresh = options.auto_refresh.unwrap_or(self.auto_refresh);
         self.automatic_updates = options.automatic_updates.unwrap_or(self.automatic_updates);
-        self.hide_antigravity_claude_gpt = options
-            .hide_antigravity_claude_gpt
-            .unwrap_or(self.hide_antigravity_claude_gpt);
+        if let Some(hidden) = options.hide_antigravity_claude_gpt {
+            self.hide_antigravity_claude_gpt = hidden;
+            self.antigravity_claude_gpt_display = None;
+        }
         Ok(())
+    }
+
+    pub fn claude_gpt_display(&self) -> ClaudeGptDisplay {
+        self.antigravity_claude_gpt_display.unwrap_or_else(|| {
+            ClaudeGptDisplay::from_legacy(self.hide_antigravity_claude_gpt)
+        })
     }
 
     pub fn edit(&mut self, id: &str, name: &str, enabled: bool, tray: bool) -> Result<(), Error> {
@@ -414,7 +427,7 @@ mod tests {
     #[test]
     fn antigravity_visibility_preserves_saved_choices_and_defaults_to_visible() {
         let mut settings = Settings::read(b"{}").unwrap();
-        assert!(!settings.hide_antigravity_claude_gpt);
+        assert_eq!(settings.claude_gpt_display(), ClaudeGptDisplay::Both);
         let mut preferences = serde_json::json!({
             "seconds": 300, "theme": "system", "scan": true, "taskbar": true,
             "hideAntigravityClaudeGpt": true,
@@ -424,12 +437,18 @@ mod tests {
         let mut settings = Settings::read(&saved).unwrap();
         preferences.as_object_mut().unwrap().remove("hideAntigravityClaudeGpt");
         settings.preferences(serde_json::from_value(preferences.clone()).unwrap()).unwrap();
-        assert!(settings.hide_antigravity_claude_gpt);
+        assert_eq!(settings.claude_gpt_display(), ClaudeGptDisplay::Hidden);
+
+        settings.antigravity_claude_gpt_display = Some(ClaudeGptDisplay::Tray);
+        let saved = serde_json::to_vec(&settings).unwrap();
+        let mut settings = Settings::read(&saved).unwrap();
+        settings.preferences(serde_json::from_value(preferences.clone()).unwrap()).unwrap();
+        assert_eq!(settings.claude_gpt_display(), ClaudeGptDisplay::Tray);
 
         preferences["hideAntigravityClaudeGpt"] = false.into();
         settings.preferences(serde_json::from_value(preferences).unwrap()).unwrap();
         let saved = serde_json::to_vec(&settings).unwrap();
-        assert!(!Settings::read(&saved).unwrap().hide_antigravity_claude_gpt);
+        assert_eq!(Settings::read(&saved).unwrap().claude_gpt_display(), ClaudeGptDisplay::Both);
     }
 
     #[test]

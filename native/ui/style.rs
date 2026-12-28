@@ -357,8 +357,7 @@ impl Palette {
             ("Claude", false) => [168, 79, 38],
             ("Gemini", true) => [138, 180, 248],
             ("Gemini", false) => [26, 115, 232],
-            ("Antigravity", true) => [151, 184, 255],
-            ("Antigravity", false) => [45, 101, 202],
+            ("Antigravity", dark) => quotabar::antigravity::accent_rgb(dark),
             (_, true) => [137, 149, 255],
             (_, false) => [79, 92, 200],
         };

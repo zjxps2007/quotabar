@@ -5,6 +5,7 @@ use crate::{Dashboard, model::*, style::*};
 use chrono::Datelike;
 use chrono::Local;
 use eframe::egui::*;
+use quotabar::antigravity::ClaudeGptDisplay;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
@@ -478,6 +479,11 @@ impl Dashboard {
         let now = Local::now();
         let today = now.format("%Y-%m-%d").to_string();
         let month = now.format("%Y-%m").to_string();
+        let has_antigravity = self
+            .state
+            .accounts
+            .iter()
+            .any(|a| a.provider == "Antigravity");
         let tokens = |prefix: &str| {
             if !self.state.flag("scanLocalLogs", "scanLocalLogs") || self.state.report.is_null() {
                 "—".into()
@@ -485,6 +491,7 @@ impl Dashboard {
                 let count = list(&self.state.report["days"])
                     .iter()
                     .filter(|d| text(d, "day", "").starts_with(prefix))
+                    .filter(|d| has_antigravity || d["provider"] != "antigravity")
                     .map(|d| total(&d["counts"]))
                     .sum();
                 if MAC && count >= 1_000_000 {
@@ -1005,6 +1012,66 @@ impl Dashboard {
         let switch = named_toggle(ui, tray_label, &name, a.tray, p.tint(a.provider), p);
         if switch.clicked() {
             self.edit_account(a, &a.name, a.enabled, !a.tray);
+        }
+        if a.provider == "Antigravity" {
+            let settings = &self.state.raw["settings"];
+            let key = "antigravityClaudeGptDisplay";
+            let display = serde_json::from_value::<ClaudeGptDisplay>(settings[key].clone())
+                .unwrap_or_else(|_| {
+                    ClaudeGptDisplay::from_legacy(settings["hideAntigravityClaudeGpt"] == true)
+                });
+            let modes = [
+                ClaudeGptDisplay::Both,
+                ClaudeGptDisplay::Dashboard,
+                ClaudeGptDisplay::Tray,
+                ClaudeGptDisplay::Hidden,
+            ];
+            let labels = [
+                "둘 다 표시",
+                "Dashboard만",
+                if MAC { "상단바만" } else { "트레이만" },
+                "숨김",
+            ];
+            let selected = modes.iter().position(|&mode| mode == display).unwrap_or(0);
+            ui.add_space(12.);
+            let selection = ui
+                .allocate_ui_with_layout(
+                    vec2(ui.available_width(), 30.),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        system_label(ui, "Claude and GPT models", 11., false, p.ink);
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let width = ui.available_width().min(128.);
+                            let hover = surface_fill(p.track, p.ink, 0.06);
+                            let visuals = ui.visuals_mut();
+                            visuals.window_fill = p.card;
+                            visuals.selection.bg_fill =
+                                surface_fill(p.card, p.tint(a.provider), 0.15);
+                            for (widget, fill) in [
+                                (&mut visuals.widgets.inactive, p.track),
+                                (&mut visuals.widgets.hovered, hover),
+                                (&mut visuals.widgets.active, hover),
+                                (&mut visuals.widgets.open, hover),
+                            ] {
+                                widget.bg_fill = fill;
+                                widget.weak_bg_fill = fill;
+                                widget.bg_stroke = Stroke::new(1_f32, p.line);
+                            }
+                            let name = "Claude and GPT models 표시 위치";
+                            #[cfg(windows)]
+                            let result = choose(ui, name, width, &labels, selected, 11.);
+                            #[cfg(target_os = "macos")]
+                            let result =
+                                crate::mac::card_popup_choice(ui, name, width, &labels, selected);
+                            result
+                        })
+                        .inner
+                    },
+                )
+                .inner;
+            if let Some(index) = selection {
+                self.wire.action(key, json!(modes[index]));
+            }
         }
     }
     pub fn edit_account(&self, a: &Account, name: &str, enabled: bool, tray: bool) {

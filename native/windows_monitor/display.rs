@@ -14,7 +14,10 @@ pub(super) fn summary(state: &Value) -> tray::WindowsSummary {
         .flatten()
         .map(|a| {
             let id = a["id"].as_str().unwrap_or_default();
-            let snapshot = &state["snapshots"][id];
+            let snapshot = state
+                .get("antigravityTraySnapshot")
+                .filter(|_| a["provider"] == "antigravity")
+                .unwrap_or(&state["snapshots"][id]);
             tray::Account {
                 provider: match a["provider"].as_str() {
                     Some("codex") => "Codex",

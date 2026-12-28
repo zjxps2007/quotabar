@@ -1102,8 +1102,11 @@ impl View<'_> {
                 ("Claude", true) => (0.902, 0.510, 0.290),
                 ("Gemini", false) => (0.102, 0.451, 0.910),
                 ("Gemini", true) => (0.541, 0.706, 0.973),
-                ("Antigravity", false) => (0.176, 0.396, 0.792),
-                ("Antigravity", true) => (0.592, 0.722, 1.),
+                ("Antigravity", dark) => {
+                    let [red, green, blue] =
+                        crate::antigravity::accent_rgb(dark).map(|value| f64::from(value) / 255.);
+                    (red, green, blue)
+                }
                 (_, false) => (0.310, 0.361, 0.784),
                 (_, true) => (0.537, 0.584, 1.),
             };

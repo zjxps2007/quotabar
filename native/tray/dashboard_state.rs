@@ -43,10 +43,12 @@ struct Payload {
     _0: State,
 }
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct State {
     settings: Settings,
     #[serde(deserialize_with = "uuid_dictionary")]
     snapshots: HashMap<String, Snapshot>,
+    antigravity_tray_snapshot: Option<Snapshot>,
     #[serde(deserialize_with = "uuid_dictionary")]
     errors: HashMap<String, IgnoredAny>,
     loading: HashSet<String>,
@@ -82,7 +84,14 @@ pub fn mac_dashboard_popover(bytes: &[u8], demo: bool) -> serde_json::Result<ser
         .accounts
         .into_iter()
         .map(|account| {
-            let snapshot = state.snapshots.remove(&account.id).unwrap_or_default();
+            let tray_snapshot = if account.provider == Provider::Antigravity {
+                state.antigravity_tray_snapshot.take()
+            } else {
+                None
+            };
+            let snapshot = tray_snapshot
+                .or_else(|| state.snapshots.remove(&account.id))
+                .unwrap_or_default();
             let provider = match account.provider {
                 Provider::Codex => "Codex",
                 Provider::Claude => "Claude",
@@ -139,5 +148,28 @@ mod tests {
         assert_eq!(view["appearance"], "system");
         event["state"]["_0"]["snapshots"] = json!(["A"]);
         assert!(mac_dashboard_popover(&serde_json::to_vec(&event).unwrap(), false).is_err());
+    }
+
+    #[test]
+    fn antigravity_menu_uses_its_display_choice() {
+        let mut event = json!({"state":{"_0":{
+            "settings":{"accounts":[
+                {"id":"A","provider":"antigravity","name":"CLI","enabled":true},
+                {"id":"B","provider":"claude","name":"Claude","enabled":true}]},
+            "snapshots":["A",{"windows":[{"title":"Gemini models","remaining":80.0}]},
+                         "B",{"windows":[{"title":"5시간","remaining":50.0}]}],
+            "antigravityTraySnapshot":{"windows":[
+                {"title":"Gemini models","remaining":80.0},
+                {"title":"Claude and GPT models","remaining":15.0}]},
+            "loading":[],"errors":[]
+        }}});
+        let view = mac_dashboard_popover(&serde_json::to_vec(&event).unwrap(), false).unwrap();
+        assert_eq!(view["accounts"][0]["windows"][1]["title"], "Claude and GPT models");
+        assert_eq!(view["accounts"][1]["windows"][0]["remaining"], 50.0);
+
+        event["state"]["_0"]["settings"]["accounts"][0]["showInMenuBar"] = false.into();
+        let view = mac_dashboard_popover(&serde_json::to_vec(&event).unwrap(), false).unwrap();
+        assert_eq!(view["accounts"].as_array().unwrap().len(), 1);
+        assert_eq!(view["accounts"][0]["provider"], "Claude");
     }
 }

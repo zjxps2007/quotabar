@@ -94,8 +94,10 @@ pub(super) fn decode(data: &[u8]) -> Result<Settings, Error> {
 #[cfg(test)]
 #[test]
 fn current_cli_session_round_trips_outside_legacy_accounts() {
+    use crate::antigravity::ClaudeGptDisplay;
+
     let mut settings = Settings::default();
-    assert!(!settings.hide_antigravity_claude_gpt);
+    assert_eq!(settings.claude_gpt_display(), ClaudeGptDisplay::Both);
     settings.accounts.push(Settings::new_account(
         Provider::Claude, "profile", "Claude", "/Users/test/.claude",
     ));
@@ -108,8 +110,15 @@ fn current_cli_session_round_trips_outside_legacy_accounts() {
     settings.hide_antigravity_claude_gpt = true;
     let encoded = crate::antigravity::stored_settings(&settings).unwrap();
     assert_eq!(decode(&encoded).unwrap(), settings);
+    assert_eq!(decode(&encoded).unwrap().claude_gpt_display(), ClaudeGptDisplay::Hidden);
     let mut disk: serde_json::Value = serde_json::from_slice(&encoded).unwrap();
     assert_eq!(disk["accounts"].as_array().unwrap().len(), 1);
+    disk["antigravityClaudeGptDisplay"] = "dashboard".into();
+    assert_eq!(
+        decode(&serde_json::to_vec(&disk).unwrap()).unwrap().claude_gpt_display(),
+        ClaudeGptDisplay::Dashboard,
+    );
+    disk.as_object_mut().unwrap().remove("antigravityClaudeGptDisplay");
     disk.as_object_mut().unwrap().remove("antigravityCliAccount");
     disk.as_object_mut().unwrap().remove("hideAntigravityClaudeGpt");
     let legacy = decode(&serde_json::to_vec(&disk).unwrap()).unwrap();

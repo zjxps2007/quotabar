@@ -1,5 +1,6 @@
 // Streaming projection of QuotaBar/AIUsage session records. See NOTICE.
 // Unselected strings (prompts, tool arguments and responses) never enter the output.
+use super::Provider;
 use crate::files::invalid;
 use memchr::{memchr, memchr2, memchr3};
 use serde_json::{Map, Value};
@@ -9,6 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[derive(Clone, Copy, PartialEq)]
 enum Context {
     Root,
+    Antigravity,
     Payload,
     Info,
     Tokens,
@@ -21,6 +23,11 @@ enum Context {
 impl Context {
     fn field(self, key: &str) -> Self {
         match (self, key) {
+            (
+                Self::Antigravity,
+                "type" | "created_at" | "step_index" | "model" | "input_tokens"
+                | "cache_read_tokens" | "output_tokens",
+            ) => Self::Scalar,
             (Self::Root, "payload") => Self::Payload,
             (Self::Root, "message") => Self::Message,
             (Self::Payload, "info") => Self::Info,
@@ -60,14 +67,20 @@ pub(super) enum Row {
 pub(super) struct Projection<'a, R> {
     input: R,
     cancelled: &'a AtomicBool,
+    root: Context,
     captured: usize,
 }
 
 impl<'a, R: BufRead> Projection<'a, R> {
-    pub fn new(input: R, cancelled: &'a AtomicBool) -> Self {
+    pub fn new(input: R, cancelled: &'a AtomicBool, provider: Provider) -> Self {
         Self {
             input,
             cancelled,
+            root: if provider == Provider::Antigravity {
+                Context::Antigravity
+            } else {
+                Context::Root
+            },
             captured: 0,
         }
     }
@@ -308,7 +321,7 @@ impl<'a, R: BufRead> Projection<'a, R> {
         }
         self.captured = 0;
         let parse = (|| {
-            let value = self.value(Context::Root, 0)?;
+            let value = self.value(self.root, 0)?;
             self.space()?;
             match self.peek()? {
                 Some(b'\n') => self.input.consume(1),
@@ -355,8 +368,11 @@ mod tests {
 {"unfinished":"#;
         for size in 1..=12 {
             let flag = AtomicBool::new(false);
-            let mut input =
-                Projection::new(BufReader::with_capacity(size, Cursor::new(data)), &flag);
+            let mut input = Projection::new(
+                BufReader::with_capacity(size, Cursor::new(data)),
+                &flag,
+                Provider::Claude,
+            );
             let Row::Data(row) = input.row().unwrap() else {
                 panic!("missing first row")
             };

@@ -30,6 +30,8 @@ struct View<'a> {
     settings: &'a Settings,
     #[serde(serialize_with = "pairs")]
     snapshots: &'a BTreeMap<Uuid, Snapshot>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    antigravity_tray_snapshot: Option<Snapshot>,
     #[serde(serialize_with = "pairs")]
     errors: &'a BTreeMap<Uuid, String>,
     #[serde(serialize_with = "pairs")]
@@ -61,16 +63,29 @@ pub(super) fn snapshot(state: &State, dashboard: bool, demo: bool) -> Vec<u8> {
         settings.to_mut().accounts.retain(|a| a.provider != Provider::Gemini);
     }
     let mut snapshots = Cow::Borrowed(&state.snapshots);
-    if settings.hide_antigravity_claude_gpt
-        && let Some(account) = settings.accounts.iter().find(|a| a.provider == Provider::Antigravity)
-        && let Some(snapshot) = snapshots.to_mut().get_mut(&account.id.0)
+    let mut antigravity_tray_snapshot = None;
+    if let Some(account) = settings.accounts.iter().find(|a| a.provider == Provider::Antigravity)
+        && let Some(quota) = state.snapshots.get(&account.id.0)
     {
-        snapshot.hide_claude_gpt();
+        let display = settings.claude_gpt_display();
+        let dashboard = display.shows_in_dashboard();
+        let tray = display.shows_in_tray();
+        if tray != dashboard {
+            let mut snapshot = quota.clone();
+            if !tray {
+                snapshot.hide_claude_gpt();
+            }
+            antigravity_tray_snapshot = Some(snapshot);
+        }
+        if !dashboard && let Some(snapshot) = snapshots.to_mut().get_mut(&account.id.0) {
+            snapshot.hide_claude_gpt();
+        }
     }
     serde_json::to_vec(&Event::State {
         _0: View {
             settings: &settings,
             snapshots: &snapshots,
+            antigravity_tray_snapshot,
             errors: &state.errors,
             notes: &state.notes,
             loading: state.queue.loading().map(AccountId).collect(),

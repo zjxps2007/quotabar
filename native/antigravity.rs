@@ -3,6 +3,7 @@
 mod runner;
 
 use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 #[cfg(any(windows, test))]
 use serde_json::json;
@@ -18,6 +19,33 @@ pub(crate) const RETIRED_GEMINI: &str =
 pub(crate) const MIN_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
 pub const QUOTA_HIDDEN: &str = "quotaHidden";
 pub const HIDDEN_QUOTA_MESSAGE: &str = "표시할 사용량 한도가 없습니다";
+
+pub const fn accent_rgb(dark: bool) -> [u8; 3] {
+    if dark { [105, 213, 183] } else { [20, 116, 102] }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ClaudeGptDisplay {
+    Both,
+    Dashboard,
+    Tray,
+    Hidden,
+}
+
+impl ClaudeGptDisplay {
+    pub fn from_legacy(hidden: bool) -> Self {
+        if hidden { Self::Hidden } else { Self::Both }
+    }
+
+    pub(crate) fn shows_in_dashboard(self) -> bool {
+        matches!(self, Self::Both | Self::Dashboard)
+    }
+
+    pub(crate) fn shows_in_tray(self) -> bool {
+        matches!(self, Self::Both | Self::Tray)
+    }
+}
 
 pub(crate) fn is_claude_gpt_window(id: &str, title: &str) -> bool {
     // The CLI publishes 3p-* bucket IDs for the shared Claude/GPT group.

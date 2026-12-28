@@ -332,43 +332,80 @@ pub fn popup_choice(
     selected: usize,
     size: f32,
 ) -> Option<usize> {
+    popup_choice_impl(ui, name, width, labels, selected, size, true)
+}
+
+pub fn card_popup_choice(
+    ui: &mut Ui,
+    name: &str,
+    width: f32,
+    labels: &[impl AsRef<str>],
+    selected: usize,
+) -> Option<usize> {
+    popup_choice_impl(ui, name, width, labels, selected, 11., false)
+}
+
+fn popup_choice_impl(
+    ui: &mut Ui,
+    name: &str,
+    width: f32,
+    labels: &[impl AsRef<str>],
+    selected: usize,
+    size: f32,
+    native_chrome: bool,
+) -> Option<usize> {
     let title = labels.get(selected)?.as_ref();
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 22.), Sense::click());
+    let height = if native_chrome { 22. } else { 28. };
+    let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     let enabled = ui.is_enabled();
     response.widget_info(|| {
         let mut info = WidgetInfo::labeled(WidgetType::ComboBox, enabled, name);
         info.current_text_value = Some(title.to_owned());
         info
     });
-    if let Some(image) = control_image(
-        ui,
-        "AppKit pop-up button",
-        Id::new(title),
-        rect.size(),
-        None,
-        |main| {
-            popup_button(main, labels, selected)
-                .into_super()
-                .into_super()
-        },
-    ) {
+    if native_chrome
+        && let Some(image) = control_image(
+            ui,
+            "AppKit pop-up button",
+            Id::new(title),
+            rect.size(),
+            None,
+            |main| popup_button(main, labels, selected).into_super().into_super(),
+        )
+    {
         image.paint(ui, rect);
     } else {
         let visuals = ui.style().interact(&response);
+        let radius = if native_chrome { 5. } else { 7. };
         ui.painter().rect(
             rect,
-            5.,
+            radius,
             visuals.bg_fill,
             visuals.bg_stroke,
             StrokeKind::Inside,
         );
-        ui.painter().text(
-            rect.left_center() + vec2(6., 0.),
+        let (left, right) = if native_chrome { (6., 0.) } else { (10., 25.) };
+        let mut painter = ui.painter().clone();
+        if !native_chrome {
+            let text_rect = Rect::from_min_max(rect.min, rect.max - vec2(right, 0.));
+            painter.set_clip_rect(ui.clip_rect().intersect(text_rect));
+        }
+        painter.text(
+            rect.left_center() + vec2(left, 0.),
             Align2::LEFT_CENTER,
             title,
             FontId::proportional(size),
             visuals.text_color(),
         );
+        if !native_chrome {
+            let center = rect.right_center() - vec2(12., 0.);
+            ui.painter().add(Shape::line(
+                [vec2(-3.5, -1.5), vec2(0., 2.), vec2(3.5, -1.5)]
+                    .map(|offset| center + offset)
+                    .to_vec(),
+                Stroke::new(1_f32, visuals.text_color()),
+            ));
+        }
     }
     if response.has_focus() {
         ui.painter().rect_stroke(

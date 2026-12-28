@@ -1,7 +1,7 @@
 mod errors;
 use super::{Store, frames};
 use crate::{
-    antigravity,
+    antigravity::{self, ClaudeGptDisplay},
     claude::mac_connection,
     credentials::Provider,
     login_item,
@@ -65,6 +65,9 @@ enum Command {
     },
     HideAntigravityClaudeGpt {
         _0: bool,
+    },
+    AntigravityClaudeGptDisplay {
+        _0: ClaudeGptDisplay,
     },
     MenuBarVisibility {
         _0: AccountId,
@@ -362,6 +365,9 @@ impl Store {
             }
             HideAntigravityClaudeGpt { _0: hidden } => {
                 self.edit(Edit::HideAntigravityClaudeGpt { hidden });
+            }
+            AntigravityClaudeGptDisplay { _0: display } => {
+                self.edit(Edit::AntigravityClaudeGptDisplay { display });
             }
             MenuBarVisibility {
                 _0: id,

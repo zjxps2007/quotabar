@@ -2,7 +2,7 @@
 //! results. A cancelled request may finish rotating a credential after a reconnect.
 use super::errors;
 use crate::{
-    antigravity,
+    antigravity::{self, ClaudeGptDisplay},
     claude::connection,
     codex_sessions::managed::ManagedAccounts,
     credentials::{Platform, Provider},
@@ -143,6 +143,7 @@ pub(super) struct Store {
     active: usize,
     scanner: Option<usage::Scanner>,
     scan_cancel: Option<Cancel>,
+    scan_requested: bool,
     login_cancel: Option<Cancel>,
     pub paused: bool,
     quitting: bool,
@@ -193,6 +194,7 @@ impl Store {
             active: 0,
             scanner: Some(usage::Scanner::default()),
             scan_cancel: None,
+            scan_requested: false,
             login_cancel: None,
             paused: false,
             quitting: false,
@@ -214,21 +216,30 @@ impl Store {
             accounts.retain(|a| a["provider"] != "gemini");
         }
         if let Some((id, quota)) = &self.cli_snapshot {
-            let mut visible_quota = quota.clone();
-            if self.settings.hide_antigravity_claude_gpt
-                && let Some(windows) = visible_quota["windows"].as_array_mut()
-            {
-                windows.retain(|window| {
-                    !antigravity::is_claude_gpt_window(
-                        window["id"].as_str().unwrap_or_default(),
-                        window["title"].as_str().unwrap_or_default(),
-                    )
-                });
-                if windows.is_empty() {
-                    visible_quota["state"] = json!(antigravity::QUOTA_HIDDEN);
+            let for_display = |show_claude_gpt: bool| {
+                let mut quota = quota.clone();
+                if !show_claude_gpt
+                    && let Some(windows) = quota["windows"].as_array_mut()
+                {
+                    windows.retain(|window| {
+                        !antigravity::is_claude_gpt_window(
+                            window["id"].as_str().unwrap_or_default(),
+                            window["title"].as_str().unwrap_or_default(),
+                        )
+                    });
+                    if windows.is_empty() {
+                        quota["state"] = json!(antigravity::QUOTA_HIDDEN);
+                    }
                 }
+                quota
+            };
+            let display = self.settings.claude_gpt_display();
+            let dashboard = display.shows_in_dashboard();
+            let tray = display.shows_in_tray();
+            state["snapshots"][id] = for_display(dashboard);
+            if tray != dashboard {
+                state["antigravityTraySnapshot"] = for_display(tray);
             }
-            state["snapshots"][id] = visible_quota;
         }
         state
     }
@@ -253,6 +264,12 @@ impl Store {
             self.activity = None;
         }
         Ok(())
+    }
+    pub fn set_claude_gpt_display(&mut self, display: ClaudeGptDisplay) -> Result<()> {
+        let mut next = self.settings.clone();
+        next.antigravity_claude_gpt_display = Some(display);
+        next.hide_antigravity_claude_gpt = display == ClaudeGptDisplay::Hidden;
+        self.commit(next)
     }
     fn cancel(&mut self, id: &str) {
         if self
@@ -589,6 +606,7 @@ impl Store {
     }
 
     pub fn stop_scan(&mut self) {
+        self.scan_requested = false;
         if let Some(c) = &self.scan_cancel {
             c.store(true, Ordering::Release);
         }
@@ -599,11 +617,21 @@ impl Store {
     pub fn scanning(&self) -> bool {
         self.scan_cancel.is_some()
     }
+    pub fn has_antigravity(&self) -> bool {
+        self.settings
+            .accounts
+            .iter()
+            .any(|a| a.provider == Provider::Antigravity)
+    }
     pub fn scan(&mut self) {
         if self.paused || self.quitting || !self.settings.scan_local_logs {
             return;
         }
         let Some(mut scanner) = self.scanner.take() else {
+            self.scan_requested = self
+                .scan_cancel
+                .as_ref()
+                .is_some_and(|c| c.load(Ordering::Acquire));
             return;
         };
         let mut claude = vec![];
@@ -628,12 +656,25 @@ impl Store {
             self.paths.codex.join("sessions"),
             self.paths.codex.join("archived_sessions"),
         ];
+        let antigravity = self
+            .has_antigravity()
+            .then(|| usage::antigravity_roots(&self.paths.home));
         let token = Cancel::default();
         self.scan_cancel = Some(token.clone());
         let out = self.outbox.clone();
         thread::spawn(move || {
             let result = scanner
-                .scan(&codex, &claude, Utc::now(), &Local, 182, &token)
+                .scan_roots(
+                    usage::Roots {
+                        codex: &codex,
+                        claude: &claude,
+                        antigravity: antigravity.as_ref().map_or(&[], |roots| roots.as_slice()),
+                    },
+                    Utc::now(),
+                    &Local,
+                    182,
+                    &token,
+                )
                 .map_err(errors::file)
                 .map(|report| {
                     let mut data = json!(report);
@@ -700,6 +741,9 @@ impl Store {
                         }
                     }
                     self.scanner = Some(scanner);
+                    if std::mem::take(&mut self.scan_requested) {
+                        self.scan();
+                    }
                 }
             }
         }

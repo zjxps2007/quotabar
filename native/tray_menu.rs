@@ -164,7 +164,10 @@ impl Layout {
                 _ => "Codex",
             }
             .to_owned();
-            let snapshot = &v["snapshots"][id];
+            let snapshot = v
+                .get("antigravityTraySnapshot")
+                .filter(|_| provider == "Antigravity")
+                .unwrap_or(&v["snapshots"][id]);
             let quota_hidden = snapshot["state"] == crate::antigravity::QUOTA_HIDDEN;
             let uncertain = !v["errors"][id].is_null()
                 || matches!(

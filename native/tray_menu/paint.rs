@@ -85,8 +85,10 @@ impl Palette {
                 ("Claude", true) => 0xe6824a,
                 ("Gemini", false) => 0x1a73e8,
                 ("Gemini", true) => 0x8ab4f8,
-                ("Antigravity", false) => 0x2d65ca,
-                ("Antigravity", true) => 0x97b8ff,
+                ("Antigravity", dark) => {
+                    let [red, green, blue] = crate::antigravity::accent_rgb(dark);
+                    u32::from_be_bytes([0, red, green, blue])
+                }
                 (_, false) => 0x4f5cc8,
                 (_, true) => 0x8995ff,
             }

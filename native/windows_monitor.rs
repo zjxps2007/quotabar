@@ -586,11 +586,15 @@ impl App {
             return Ok(false);
         };
         let mut immediate = true;
+        let had_antigravity = s.has_antigravity();
         match kind {
             "check-app-update" => self.updater.as_mut().unwrap().check(true, false),
             "install-app-update" => self.updater.as_mut().unwrap().install_now(),
             "preferences" => s.preferences(
                 serde_json::from_value::<Preferences>(p.clone()).map_err(|_| errors::UNKNOWN)?,
+            )?,
+            "antigravityClaudeGptDisplay" => s.set_claude_gpt_display(
+                serde_json::from_value(p.clone()).map_err(|_| errors::UNKNOWN)?,
             )?,
             "edit" => s.edit(
                 &id(&p["id"])?,
@@ -632,6 +636,10 @@ impl App {
                 immediate = false;
             }
             _ => return Err("지원하지 않는 요청입니다.".into()),
+        }
+        if s.has_antigravity() != had_antigravity {
+            s.stop_scan();
+            self.scan();
         }
         self.publish();
         self.flush_replies();

@@ -7,6 +7,7 @@ pub mod migration;
 mod tests;
 
 use crate::{
+    antigravity::ClaudeGptDisplay,
     claude::mac_connection,
     credentials::{self, Platform, Provider},
     files, oauth, schedule, vault,
@@ -135,6 +136,8 @@ pub(crate) struct Settings {
     pub(crate) automatic_updates: Option<bool>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) hide_antigravity_claude_gpt: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) antigravity_claude_gpt_display: Option<ClaudeGptDisplay>,
     scan_local_logs: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) appearance: Option<Appearance>,
@@ -157,6 +160,7 @@ impl Default for Settings {
             auto_refresh: None,
             automatic_updates: None,
             hide_antigravity_claude_gpt: false,
+            antigravity_claude_gpt_display: None,
             scan_local_logs: true,
             appearance: None,
             show_dock_icon: None,
@@ -166,6 +170,12 @@ impl Default for Settings {
     }
 }
 impl Settings {
+    pub(crate) fn claude_gpt_display(&self) -> ClaudeGptDisplay {
+        self.antigravity_claude_gpt_display.unwrap_or_else(|| {
+            ClaudeGptDisplay::from_legacy(self.hide_antigravity_claude_gpt)
+        })
+    }
+
     pub(crate) fn load(path: &Path) -> Result<Self, Error> {
         match fs::read(path) {
             Ok(bytes) => codec::decode(&bytes),
@@ -331,6 +341,9 @@ pub(crate) enum Edit {
     HideAntigravityClaudeGpt {
         hidden: bool,
     },
+    AntigravityClaudeGptDisplay {
+        display: ClaudeGptDisplay,
+    },
     Toggle {
         id: AccountId,
     },
@@ -468,7 +481,14 @@ pub(crate) fn apply(
             changed
         }
         Edit::HideAntigravityClaudeGpt { hidden } => {
-            std::mem::replace(&mut settings.hide_antigravity_claude_gpt, hidden) != hidden
+            let changed = std::mem::replace(&mut settings.hide_antigravity_claude_gpt, hidden) != hidden;
+            settings.antigravity_claude_gpt_display.take().is_some() || changed
+        }
+        Edit::AntigravityClaudeGptDisplay { display } => {
+            let changed = settings.claude_gpt_display() != display;
+            settings.antigravity_claude_gpt_display = Some(display);
+            settings.hide_antigravity_claude_gpt = display == ClaudeGptDisplay::Hidden;
+            changed
         }
         Edit::Toggle { id } => {
             index = settings.index(id);
