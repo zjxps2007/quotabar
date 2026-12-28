@@ -164,6 +164,31 @@ def adapt_provider_comparisons(root):
             '            controls.request("press", "파일 가져오기")\n            alias_hint'),
            ('edited != {"provider": "gemini",', 'edited != {"provider": "codex",'),
            ('            for name in ("Claude", "Gemini"):', '            for name in ("Claude",):'),
+           ('        def copy_selection(key, label, scene):\n'
+            '            try:\n'
+            '                controls.request("selectText", label)\n'
+            '                capture(scene)\n'
+            '                observed[key + "SelectionStyle"] = controls.request("selectionStyle")\n'
+            '                controls.request("selectedText", expected={"text": label})\n'
+            '                controls.request("copySelection")\n'
+            '                observed[key + "Clipboard"] = controls.request("selectionClipboard")',
+            '        def copy_selection(key, label, scene):\n'
+            '            expected = {"text": label}\n'
+            '            try:\n'
+            '                # Retry the drag when the field editor misses tracking on a CI runner.\n'
+            '                for attempt in range(4):\n'
+            '                    try:\n'
+            '                        controls.request("selectText", label)\n'
+            '                        controls.request("selectedText", expected=expected, timeout=2)\n'
+            '                        capture(scene)\n'
+            '                        observed[key + "SelectionStyle"] = controls.request("selectionStyle")\n'
+            '                        controls.request("selectedText", expected=expected, timeout=2)\n'
+            '                        controls.request("copySelection")\n'
+            '                        observed[key + "Clipboard"] = controls.request("selectionClipboard", expected=expected, timeout=2)\n'
+            '                        return\n'
+            '                    except TimeoutError:\n'
+            '                        if attempt == 3:\n'
+            '                            raise'),
            ('        for route in (*dashboard.ROUTES, "remove", "message",',
             '        common_routes = tuple(route for route in dashboard.ROUTES if route != "connect-gemini")\n'
             '        for route in (*common_routes, "remove", "message",'),
