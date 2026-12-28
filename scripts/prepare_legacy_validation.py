@@ -7,6 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -23,6 +24,7 @@ FILES = {
     "windows/scripts/ComponentVersion.csproj", "windows/scripts/get-inno.ps1",
     "windows/scripts/common.ps1", "windows/global.json",
     "windows/tests/resident_contract.rs", "windows/tests/capture-window.rs",
+    "scripts/prepare_legacy_validation.py",
 }
 
 
@@ -75,17 +77,45 @@ def extract_snapshot(data, destination):
             path.symlink_to(name, target_is_directory=target.is_dir())
 
 
+def replace_exact(root, name, *changes):
+    path = inside(root, root / name)
+    text = path.read_text(encoding="utf-8")
+    for original, replacement in changes:
+        if text.count(original) != 1:
+            raise ValueError(f"Unexpected archived fixture in {name}: {original!r}")
+        text = text.replace(original, replacement, 1)
+    path.write_text(text, encoding="utf-8")
+
+
+def activity_weeks():
+    source = (ROOT / "native/usage.rs").read_text(encoding="utf-8")
+    match = re.search(r"^pub const ACTIVITY_WEEKS: u64 = ([1-9][0-9]*);$", source, re.M)
+    if match is None:
+        raise ValueError("Cannot find the Dashboard activity period")
+    return int(match[1])
+
+
+def adapt_reference_activity(root, platform):
+    # Compare the same time range in the archived UI and the current Dashboard.
+    weeks = activity_weeks()
+    if platform == "macos":
+        replace_exact(root, "macos/Sources/UsageCore/UsageActivity.swift",
+                      ("public static let weeks = 26", f"public static let weeks = {weeks}"))
+        for name in ("ActivityView.swift", "Views.swift"):
+            replace_exact(root, f"macos/Sources/QuotaBar/{name}", ("최근 26주", f"최근 {weeks}주"))
+    else:
+        replace_exact(root, "windows/src/QuotaBar.Dashboard/DashboardPage.cs",
+                      ("최근 26주", f"최근 {weeks}주"), ("26-week window", f"{weeks}-week window"),
+                      ("- 25 * 7", f"- {weeks - 1} * 7"), ("i < 26; i++", f"i < {weeks}; i++"),
+                      ("/ 26 - 3", f"/ {weeks} - 3"), ("column < 26; column++", f"column < {weeks}; column++"),
+                      ("Math.Min(3, 26 - column)", f"Math.Min(3, {weeks} - column)"))
+
+
 def adapt_provider_comparisons(root):
     # The archived apps still offer Gemini. Exercise shared connection flows on
     # both apps and check each app's actual provider list and keyboard selection.
     def update(name, *changes):
-        path = root / name
-        text = path.read_text(encoding="utf-8")
-        for original, replacement in changes:
-            if text.count(original) != 1:
-                raise ValueError(f"Unexpected archived provider fixture in {name}: {original!r}")
-            text = text.replace(original, replacement, 1)
-        path.write_text(text, encoding="utf-8")
+        replace_exact(root, name, *changes)
 
     update("macos/scripts/compare_monitor.py",
            ('("codex", "gemini")[index % 2]', '"codex"'))
@@ -131,6 +161,10 @@ def adapt_provider_comparisons(root):
                 '                            "Gemini Code Assist의 현재 지원 대상 조직 계정만 연결할 수 있습니다. 개인용 종료 및 서버 정책에 따라 조회가 거절될 수 있습니다.")), "Gemini 설명");\n'
                 '                        Save(owned, "connect-gemini");\n', ''),
                ('            const int expectedPairs = 28;', '            const int expectedPairs = 26;'))
+        weeks = activity_weeks()
+        update("windows/tests/QuotaBar.Tests/DashboardLifecycle.cs",
+               ("Each seeded 26-week calendar", f"Each seeded {weeks}-week calendar"),
+               ("capturesValid &= cells >= 13;", f"capturesValid &= cells >= {(weeks + 1) // 2};"))
 
 
 def prepare(destination=None):
@@ -208,7 +242,11 @@ def prepare(destination=None):
     anchor = '    src = work / "macos/Sources/QuotaBar"'
     if text.count(anchor) != 1:
         raise ValueError("Unexpected archived reference builder")
-    text = text.replace(anchor, '    (work / "NOTICE").write_bytes((dashboard.ROOT / "NOTICE").read_bytes())\n    (work / "shared/version.json").write_bytes((dashboard.ROOT / "shared/version.json").read_bytes())\n' + anchor)
+    text = text.replace(anchor, '    (work / "NOTICE").write_bytes((dashboard.ROOT / "NOTICE").read_bytes())\n'
+                        '    (work / "shared/version.json").write_bytes((dashboard.ROOT / "shared/version.json").read_bytes())\n'
+                        '    subprocess.run(["python3", dashboard.ROOT / "scripts/prepare_legacy_validation.py",\n'
+                        '                    "--reference-activity", "macos", "--destination", work], check=True)\n'
+                        + anchor)
     comparison.write_text(text, encoding="utf-8")
     adapt_provider_comparisons(destination)
     # Preserve the signed helper/tamper cases. The three resident scenarios now
@@ -241,9 +279,16 @@ def prepare(destination=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--destination", type=Path)
+    parser.add_argument("--reference-activity", choices=("windows", "macos"),
+                        help="Match the activity period in a disposable UI reference checkout")
     parser.add_argument("--script", help="Run a script from the archived validation suite")
     parser.add_argument("args", nargs=argparse.REMAINDER)
     options = parser.parse_args()
+    if options.reference_activity:
+        if not options.destination or not options.destination.is_dir():
+            parser.error("--reference-activity requires an existing --destination")
+        adapt_reference_activity(options.destination.resolve(), options.reference_activity)
+        return
     root = prepare(options.destination)
     for variable in ("GITHUB_OUTPUT", "GITHUB_ENV"):
         if os.environ.get(variable):

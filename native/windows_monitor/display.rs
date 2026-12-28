@@ -80,12 +80,14 @@ pub(super) fn demo(probe: bool) -> Value {
             {"title":"주간","remaining":weekly,"resetAt":now+Duration::days(4)}],"plan":"샘플","email":null,"observedAt":null,"state":null,"lowest":weekly}));
     }
     let clock = Local::now();
+    let today = clock.date_naive();
+    let history = (today - crate::usage::activity_start(today)).num_days() as u64;
     let mut days = vec![];
-    for i in 0..182 {
+    for i in 0..=history {
         if i % 7 == 3 || i % 11 == 0 {
             continue;
         }
-        let day = clock.date_naive().checked_sub_days(Days::new(i)).unwrap();
+        let day = today.checked_sub_days(Days::new(i)).unwrap();
         let input = 10000 + i * 7927 % 320000;
         let output = 3000 + i * 70;
         for (provider, model) in [("codex", "gpt-5.4"), ("claude", "claude-sonnet-4-6")] {

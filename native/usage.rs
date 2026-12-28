@@ -1,16 +1,16 @@
 // Local usage aggregation follows the native QuotaBar/AIUsage file formats. See NOTICE.
 mod antigravity;
 mod projection;
+mod scanner;
 
 pub use antigravity::roots as antigravity_roots;
-use chrono::{DateTime, Days, NaiveDate, TimeZone, Utc};
-use indexmap::{IndexMap, IndexSet};
+use chrono::{DateTime, Datelike, Days, NaiveDate, Utc};
 use projection::{Projection, Row};
+pub use scanner::{Roots, Scanner};
 use serde::Serialize;
 use serde_json::Value;
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
-    fs::{self, File, Metadata},
+    fs::{File, Metadata},
     io::{self, BufReader, Read},
     path::{Path, PathBuf},
     sync::{
@@ -19,26 +19,15 @@ use std::{
     },
     time::SystemTime,
 };
-use uuid::Uuid;
 
-const MAX_EVENTS: usize = 250_000;
-const PARTIAL: &str = "읽지 못한 로그 파일이 있어 통계가 불완전할 수 있습니다.";
-const DIRECTORY: &str = "일부 로그 폴더에 접근할 수 없습니다.";
-const INVALID: &str = if cfg!(windows) {
-    "손상되거나 제한을 초과한 사용량 기록은 제외했습니다."
-} else {
-    "일부 로그의 손상되거나 너무 큰 사용량 기록은 제외했습니다."
-};
-const LIMIT: &str = if cfg!(windows) {
-    "25만 사용량 기록 한도로 일부 통계만 표시합니다."
-} else {
-    "로그가 커서 일부 통계만 표시합니다 (25만 사용량 기록 한도)."
-};
-const ORPHAN: &str = if cfg!(windows) {
-    "부모가 없는 분기 세션은 첫 누적 기록을 기준값으로 사용합니다."
-} else {
-    "원본이 없는 분기 세션은 첫 누적 기록을 기준값으로 사용합니다."
-};
+pub const ACTIVITY_WEEKS: u64 = 13;
+
+pub fn activity_start(today: NaiveDate) -> NaiveDate {
+    let days = (ACTIVITY_WEEKS - 1) * 7 + u64::from(today.weekday().num_days_from_monday());
+    today
+        .checked_sub_days(Days::new(days))
+        .unwrap_or(NaiveDate::MIN)
+}
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Ord, PartialOrd, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -56,13 +45,13 @@ pub struct Counts {
 }
 impl Counts {
     pub fn total(self) -> u64 {
-        self.input + self.output
+        self.input.saturating_add(self.output)
     }
     fn add(self, other: Self) -> Self {
         Self {
-            input: self.input + other.input,
-            cached: self.cached + other.cached,
-            output: self.output + other.output,
+            input: self.input.saturating_add(other.input),
+            cached: self.cached.saturating_add(other.cached),
+            output: self.output.saturating_add(other.output),
         }
     }
     fn sub(self, other: Self) -> Self {
@@ -132,6 +121,7 @@ struct Session {
     parent: Option<String>,
     fork: Option<DateTime<Utc>>,
     events: Vec<Event>,
+    cumulative_indices: Vec<usize>,
     issue: bool,
 }
 
@@ -153,7 +143,6 @@ fn parse_file(
     path: &Path,
     size: u64,
     provider: Provider,
-    limit: usize,
     cancelled: &AtomicBool,
 ) -> io::Result<Session> {
     let mut result = Session {
@@ -180,10 +169,6 @@ fn parse_file(
             }
             Row::End => break,
         };
-        if result.events.len() >= limit {
-            result.issue = true;
-            break;
-        }
         let payload = &row["payload"];
         let ty = row["type"].as_str();
         match provider {
@@ -286,11 +271,18 @@ fn parse_file(
             }
             _ => {}
         }
-        if cfg!(windows) && result.events.len() >= limit {
-            result.issue = true;
-            break;
-        }
     }
+    if provider == Provider::Codex {
+        result.events.sort_by_key(|event| event.time);
+        result.events.dedup();
+        result.cumulative_indices = result
+            .events
+            .iter()
+            .enumerate()
+            .filter_map(|(index, event)| event.cumulative.then_some(index))
+            .collect();
+    }
+    check(cancelled)?;
     Ok(result)
 }
 
@@ -371,402 +363,11 @@ pub struct Report {
     pub scanned_at: DateTime<Utc>,
 }
 
-#[derive(Default)]
-pub struct Scanner {
-    cache: HashMap<(PathBuf, Provider), (Stamp, Arc<Session>)>,
-}
-
-pub struct Roots<'a> {
-    pub codex: &'a [PathBuf],
-    pub claude: &'a [PathBuf],
-    pub antigravity: &'a [PathBuf],
-}
-
-struct Collected {
-    sessions: IndexMap<String, Session>,
-    messages: IndexMap<(Provider, Arc<str>), Event>,
-    warnings: IndexSet<&'static str>,
-    visited: HashSet<PathBuf>,
-    files: usize,
-    events: usize,
-}
-impl Collected {
-    fn merge(
-        &mut self,
-        file: &Session,
-        provider: Provider,
-        now: DateTime<Utc>,
-        day: &impl Fn(DateTime<Utc>) -> NaiveDate,
-        cutoff: NaiveDate,
-    ) {
-        self.files += 1;
-        self.events += file.events.len();
-        if file.issue {
-            self.warnings.insert(INVALID);
-        }
-        match provider {
-            Provider::Codex => {
-                let session = self.sessions.entry(file.id.clone()).or_default();
-                session.events.extend(file.events.iter().cloned());
-                if session.parent.is_none() {
-                    session.parent = file.parent.clone();
-                }
-                if session.fork.is_none() {
-                    session.fork = file.fork;
-                }
-            }
-            Provider::Claude | Provider::Antigravity => {
-                for item in &file.events {
-                    if item.time > now
-                        || ((cfg!(target_os = "macos") || provider == Provider::Antigravity)
-                            && day(item.time) < cutoff)
-                    {
-                        continue;
-                    }
-                    if let Some(id) = &item.message {
-                        self.messages
-                            .entry((provider, id.clone()))
-                            .and_modify(|e| {
-                                if provider == Provider::Claude {
-                                    e.counts = e.counts.max(item.counts);
-                                    e.time = e.time.min(item.time);
-                                    e.model = item.model.clone();
-                                } else if (item.counts.total(), item.time)
-                                    > (e.counts.total(), e.time)
-                                {
-                                    *e = item.clone();
-                                }
-                            })
-                            .or_insert_with(|| item.clone());
-                    }
-                }
-            }
-        }
-    }
-}
-
-impl Scanner {
-    pub fn release_cache(&mut self) {
-        self.cache.clear();
-    }
-    pub fn scan<T: TimeZone>(
-        &mut self,
-        codex: &[PathBuf],
-        claude: &[PathBuf],
-        now: DateTime<Utc>,
-        zone: &T,
-        history_days: u16,
-        cancel: &AtomicBool,
-    ) -> io::Result<Report> {
-        self.scan_roots(
-            Roots {
-                codex,
-                claude,
-                antigravity: &[],
-            },
-            now,
-            zone,
-            history_days,
-            cancel,
-        )
-    }
-    pub fn scan_roots<T: TimeZone>(
-        &mut self,
-        roots: Roots<'_>,
-        now: DateTime<Utc>,
-        zone: &T,
-        history_days: u16,
-        cancel: &AtomicBool,
-    ) -> io::Result<Report> {
-        let day = |time: DateTime<Utc>| time.with_timezone(zone).date_naive();
-        let cutoff = day(now)
-            .checked_sub_days(Days::new(u64::from(history_days.clamp(1, 366) - 1)))
-            .unwrap_or(NaiveDate::MIN);
-        let mut found = Collected {
-            sessions: IndexMap::new(),
-            messages: IndexMap::new(),
-            warnings: IndexSet::new(),
-            visited: HashSet::new(),
-            files: 0,
-            events: 0,
-        };
-        let roots = roots
-            .codex
-            .iter()
-            .map(|p| (p, Provider::Codex))
-            .chain(roots.claude.iter().map(|p| (p, Provider::Claude)))
-            .chain(roots.antigravity.iter().map(|p| (p, Provider::Antigravity)));
-        let mut read =
-            |found: &mut Collected, path: &Path, provider: Provider| -> io::Result<bool> {
-                if found.events >= MAX_EVENTS {
-                    found.warnings.insert(LIMIT);
-                    return Ok(false);
-                }
-                let path = match fs::canonicalize(path) {
-                    Ok(p) => p,
-                    Err(_) => {
-                        found.warnings.insert(PARTIAL);
-                        return Ok(true);
-                    }
-                };
-                if !fs::metadata(&path).is_ok_and(|m| m.is_file()) {
-                    return Ok(true);
-                }
-                let key = (key_for(&path), provider);
-                if !found.visited.insert(key.0.clone()) {
-                    return Ok(true);
-                }
-                let read: io::Result<Option<Arc<Session>>> = (|| {
-                    let file = File::open(&path)?;
-                    if !file.metadata()?.is_file() {
-                        return Ok(None);
-                    }
-                    let stamp = Stamp::new(&file)?;
-                    if cfg!(target_os = "macos")
-                        && provider == Provider::Claude
-                        && day(stamp.modified.into()) < cutoff
-                    {
-                        return Ok(None);
-                    }
-                    let remaining = MAX_EVENTS - found.events;
-                    if let Some((cached, session)) = self.cache.get(&key)
-                        && *cached == stamp
-                        && session.events.len() <= remaining
-                    {
-                        return Ok(Some(session.clone()));
-                    }
-                    let session = Arc::new(parse_file(
-                        &file, &path, stamp.size, provider, remaining, cancel,
-                    )?);
-                    if session.events.len() < remaining
-                        && (self.cache.len() < 128 || self.cache.contains_key(&key))
-                        && Stamp::new(&file)? == stamp
-                    {
-                        self.cache.insert(key, (stamp, session.clone()));
-                    }
-                    Ok(Some(session))
-                })();
-                match read {
-                    Ok(Some(file)) => found.merge(&file, provider, now, &day, cutoff),
-                    Ok(None) => {}
-                    Err(e) if e.kind() == io::ErrorKind::Interrupted => return Err(e),
-                    Err(_) => {
-                        found.warnings.insert(PARTIAL);
-                    }
-                }
-                Ok(true)
-            };
-        'roots: for (root, provider) in roots {
-            check(cancel)?;
-            let meta = match fs::symlink_metadata(root) {
-                Ok(m) => m,
-                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-                Err(_) => {
-                    found.warnings.insert(DIRECTORY);
-                    continue;
-                }
-            };
-            if (cfg!(windows) || provider == Provider::Antigravity) && is_link(&meta) {
-                found.warnings.insert("링크된 로그 폴더는 제외했습니다.");
-                continue;
-            }
-            if !root.is_dir() {
-                continue;
-            }
-            if provider == Provider::Antigravity {
-                let entries = match fs::read_dir(root) {
-                    Ok(entries) => entries,
-                    Err(_) => {
-                        found.warnings.insert(DIRECTORY);
-                        continue;
-                    }
-                };
-                for entry in entries {
-                    check(cancel)?;
-                    let Ok(entry) = entry else {
-                        found.warnings.insert(DIRECTORY);
-                        continue;
-                    };
-                    if entry
-                        .file_name()
-                        .to_str()
-                        .is_none_or(|n| Uuid::parse_str(n).is_err())
-                    {
-                        continue;
-                    }
-                    match antigravity::files(&entry.path(), cancel) {
-                        Ok(paths) => {
-                            for path in paths {
-                                check(cancel)?;
-                                if !read(&mut found, &path, provider)? {
-                                    break 'roots;
-                                }
-                            }
-                        }
-                        Err(e) if e.kind() == io::ErrorKind::Interrupted => return Err(e),
-                        Err(_) => {
-                            found.warnings.insert(PARTIAL);
-                        }
-                    }
-                }
-                continue;
-            }
-            let mut dirs = VecDeque::from([root.clone()]);
-            while let Some(dir) = dirs.pop_front() {
-                check(cancel)?;
-                let entries = match fs::read_dir(dir) {
-                    Ok(v) => v,
-                    Err(_) => {
-                        found.warnings.insert(DIRECTORY);
-                        continue;
-                    }
-                };
-                for item in entries {
-                    check(cancel)?;
-                    let Ok(entry) = item else {
-                        found.warnings.insert(DIRECTORY);
-                        continue;
-                    };
-                    let path = entry.path();
-                    if cfg!(target_os = "macos")
-                        && entry.file_name().to_string_lossy().starts_with('.')
-                    {
-                        continue;
-                    }
-                    let Ok(meta) = fs::symlink_metadata(&path) else {
-                        found.warnings.insert(PARTIAL);
-                        continue;
-                    };
-                    if is_link(&meta) && (cfg!(windows) || path.is_dir()) {
-                        continue;
-                    }
-                    if meta.is_dir() {
-                        dirs.push_back(path);
-                        continue;
-                    }
-                    let Some(ext) = path.extension().and_then(|s| s.to_str()) else {
-                        continue;
-                    };
-                    if if cfg!(windows) {
-                        !ext.eq_ignore_ascii_case("jsonl")
-                    } else {
-                        ext != "jsonl"
-                    } {
-                        continue;
-                    }
-                    if !read(&mut found, &path, provider)? {
-                        break 'roots;
-                    }
-                }
-            }
-        }
-        self.cache
-            .retain(|(path, _), _| found.visited.contains(path));
-        if self
-            .cache
-            .values()
-            .map(|(_, v)| v.events.len())
-            .sum::<usize>()
-            > 20_000
-        {
-            self.release_cache();
-        }
-        let mut buckets: IndexMap<(NaiveDate, Provider, Arc<str>), Counts> = IndexMap::new();
-        let mut record = |event: &Event, counts: Counts, provider: Provider| {
-            let date = day(event.time);
-            if date >= cutoff && event.time <= now && counts.total() > 0 {
-                let entry = buckets
-                    .entry((date, provider, event.model.clone()))
-                    .or_default();
-                *entry = entry.add(counts);
-            }
-        };
-        // One sorted cumulative timeline per parent avoids rescanning a whole session for each fork.
-        let mut timelines = HashMap::new();
-        for (id, session) in &mut found.sessions {
-            check(cancel)?;
-            session.events.sort_by_key(|e| e.time);
-            timelines.insert(
-                id.clone(),
-                session
-                    .events
-                    .iter()
-                    .filter(|e| e.cumulative)
-                    .map(|e| (e.time, e.counts))
-                    .collect::<Vec<_>>(),
-            );
-        }
-        for s in found.sessions.values() {
-            check(cancel)?;
-            let mut inherited = Counts::default();
-            if let Some(parent) = &s.parent {
-                let baseline = s.fork.zip(timelines.get(parent)).and_then(|(fork, times)| {
-                    let pos = times.partition_point(|(time, _)| *time <= fork);
-                    pos.checked_sub(1).map(|i| times[i].1)
-                });
-                inherited = baseline.unwrap_or_else(|| {
-                    found.warnings.insert(ORPHAN);
-                    s.events
-                        .iter()
-                        .find(|e| e.cumulative)
-                        .map(|e| e.counts)
-                        .unwrap_or_default()
-                });
-            }
-            let mut previous = inherited;
-            let mut seen = HashSet::new();
-            for event in &s.events {
-                check(cancel)?;
-                if !seen.insert(event) {
-                    continue;
-                }
-                let delta = if event.cumulative {
-                    let delta = event.counts.sub(previous);
-                    previous = event.counts;
-                    inherited = Counts::default();
-                    delta
-                } else {
-                    let delta = event.counts.sub(inherited);
-                    inherited = inherited.sub(event.counts);
-                    previous = previous.add(delta);
-                    delta
-                };
-                record(event, delta, Provider::Codex);
-            }
-        }
-        for ((provider, _), event) in &found.messages {
-            check(cancel)?;
-            record(event, event.counts, *provider);
-        }
-        let mut days: Vec<_> = buckets
-            .into_iter()
-            .map(|((day, provider, model), counts)| DailyUsage {
-                day,
-                provider,
-                model,
-                counts,
-            })
-            .collect();
-        if cfg!(windows) {
-            days.sort_by_key(|entry| entry.day);
-        } else {
-            found.warnings.sort_unstable();
-            days.sort_by(|a, b| {
-                (&a.provider, &a.day, &a.model).cmp(&(&b.provider, &b.day, &b.model))
-            });
-        }
-        Ok(Report {
-            days,
-            scanned_files: found.files,
-            warnings: found.warnings.into_iter().collect(),
-            scanned_at: now,
-        })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+    use uuid::Uuid;
 
     #[test]
     fn antigravity_counts_local_steps_once_across_transcript_exports() {

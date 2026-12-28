@@ -4,7 +4,7 @@
 
 QuotaBar는 계정별 잔여 한도와 초기화 시간을 메뉴바와 트레이에 표시하는 데스크톱 앱입니다. 상세 사용량, 계정 관리와 로컬 사용 활동은 Dashboard에서 확인할 수 있습니다.
 
-**[Windows 다운로드](https://github.com/zjxps2007/quotabar/releases/download/v0.2.8/QuotaBar-0.2.8-Windows-x64-Setup.exe)** · **[Apple Silicon Mac 다운로드](https://github.com/zjxps2007/quotabar/releases/download/v0.2.8/QuotaBar-0.2.8-macOS-arm64.zip)** · [릴리즈 노트](https://github.com/zjxps2007/quotabar/releases/tag/v0.2.8)
+**[Windows 다운로드](https://github.com/zjxps2007/quotabar/releases/download/v0.2.9/QuotaBar-0.2.9-Windows-x64-Setup.exe)** · **[Apple Silicon Mac 다운로드](https://github.com/zjxps2007/quotabar/releases/download/v0.2.9/QuotaBar-0.2.9-macOS-arm64.zip)** · [릴리즈 노트](https://github.com/zjxps2007/quotabar/releases/tag/v0.2.9)
 
 ![QuotaBar Dashboard](docs/images/windows-dashboard.png)
 
@@ -14,7 +14,7 @@ QuotaBar는 계정별 잔여 한도와 초기화 시간을 메뉴바와 트레�
 
 - **메뉴바·트레이 요약:** 계정별 남은 한도와 초기화 시간을 빠르게 확인합니다.
 - **여러 계정 관리:** 계정 연결, 이름 변경, 일시 정지와 개별 새로고침을 지원합니다.
-- **사용 활동**은 Codex·Claude·Antigravity의 오늘·이번 달 토큰과 최근 26주 모델별 활동을 보여줍니다.
+- **사용 활동**은 Codex·Claude·Antigravity의 오늘·이번 달 토큰과 최근 13주 모델별 활동을 보여줍니다.
 - **라이트·다크 테마:** 시스템 테마에 맞추거나 원하는 화면 모드를 선택합니다.
 - **백그라운드 모니터링:** Dashboard를 닫아도 사용량 조회를 계속합니다.
 - **자동 새로고침·업데이트:** 조회 주기를 설정하고 새 버전을 확인·설치합니다.
@@ -23,8 +23,8 @@ QuotaBar는 계정별 잔여 한도와 초기화 시간을 메뉴바와 트레�
 
 | 플랫폼 | 다운로드 |
 | --- | --- |
-| Windows 10/11 x64 | [설치 EXE](https://github.com/zjxps2007/quotabar/releases/download/v0.2.8/QuotaBar-0.2.8-Windows-x64-Setup.exe) · [포터블 ZIP](https://github.com/zjxps2007/quotabar/releases/download/v0.2.8/QuotaBar-0.2.8-Windows-x64.zip) |
-| macOS 14 이상 · Apple Silicon | [앱 ZIP](https://github.com/zjxps2007/quotabar/releases/download/v0.2.8/QuotaBar-0.2.8-macOS-arm64.zip) |
+| Windows 10/11 x64 | [설치 EXE](https://github.com/zjxps2007/quotabar/releases/download/v0.2.9/QuotaBar-0.2.9-Windows-x64-Setup.exe) · [포터블 ZIP](https://github.com/zjxps2007/quotabar/releases/download/v0.2.9/QuotaBar-0.2.9-Windows-x64.zip) |
+| macOS 14 이상 · Apple Silicon | [앱 ZIP](https://github.com/zjxps2007/quotabar/releases/download/v0.2.9/QuotaBar-0.2.9-macOS-arm64.zip) |
 
 0.2.0 이하 또는 0.2.2 프리뷰 사용자는 최신 버전을 한 번 직접 설치하세요. 이후에는 자동 업데이트를 사용할 수 있습니다.
 

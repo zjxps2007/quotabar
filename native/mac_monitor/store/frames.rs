@@ -140,8 +140,9 @@ pub(super) fn preview(state: &mut State, home: &Path) {
         .single()
         .unwrap_or_else(Local::now)
         .date_naive();
-    let mut points = Vec::with_capacity(26 * 7 * 2);
-    for day in 0..26 * 7 {
+    let history = (today - crate::usage::activity_start(today)).num_days() as u64;
+    let mut points = Vec::with_capacity((history as usize + 1) * 2);
+    for day in 0..=history {
         let date = today
             .checked_sub_days(Days::new(day))
             .expect("contemporary calendar date");

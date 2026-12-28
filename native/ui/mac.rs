@@ -502,7 +502,7 @@ impl Local {
                 state.report = Value::Null;
                 self.last = None;
             }
-            if !active && let Ok(mut scanner) = self.scanner.try_lock() {
+            if !enabled && let Ok(mut scanner) = self.scanner.try_lock() {
                 scanner.release_cache();
             }
         }
@@ -561,7 +561,7 @@ impl Local {
             let result = scanner
                 .lock()
                 .unwrap()
-                .scan_roots(
+                .scan_activity(
                     Roots {
                         codex: &codex,
                         claude: &claude,
@@ -569,7 +569,6 @@ impl Local {
                     },
                     Utc::now(),
                     &Zone,
-                    182,
                     &cancel,
                 )
                 .and_then(|r| serde_json::to_value(r).map_err(std::io::Error::other));

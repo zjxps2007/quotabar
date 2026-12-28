@@ -8,6 +8,7 @@ use crate::{
 };
 use chrono::{Datelike, Days, Local, NaiveDate};
 use eframe::egui::*;
+use quotabar::usage::{ACTIVITY_WEEKS, activity_start};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -54,7 +55,7 @@ impl Calendar {
         let today = local_date(&report["scannedAt"])
             .unwrap_or_else(Local::now)
             .date_naive();
-        let start = today - Days::new(u64::from(today.weekday().num_days_from_monday()) + 25 * 7);
+        let start = activity_start(today);
         let mut days = BTreeMap::<_, Models>::new();
         let mut models = Models::new();
         let mut totals = BTreeMap::new();
@@ -166,7 +167,7 @@ impl Dashboard {
                         ui,
                         "사용 활동",
                         &format!(
-                            "최근 26주 · 이 {}의 {} 로그",
+                            "최근 {ACTIVITY_WEEKS}주 · 이 {}의 {} 로그",
                             if MAC { "Mac" } else { "PC" },
                             providers.join(" / ")
                         ),
@@ -381,9 +382,9 @@ impl Dashboard {
         let available = (width - 28.).max(0.);
         let gap = if MAC && width < 340. { 2. } else { 3. };
         let weeks = if MAC {
-            (((available + gap) / (7. + gap)) as u64).clamp(1, 26)
+            (((available + gap) / (7. + gap)) as u64).clamp(1, ACTIVITY_WEEKS)
         } else {
-            26
+            ACTIVITY_WEEKS
         };
         let pitch = (available + if MAC { gap } else { 0. }) / weeks as f32;
         let side = (pitch - gap).clamp(7., 16.);
@@ -395,7 +396,7 @@ impl Dashboard {
         let mut prev = 0;
         let mut last_label = f32::NEG_INFINITY;
         for col in 0..weeks {
-            let monday = cal.start + Days::new((26 - weeks + col) * 7);
+            let monday = cal.start + Days::new((ACTIVITY_WEEKS - weeks + col) * 7);
             let x = rect.min.x + 28. + col_pitch * col as f32;
             if monday.month() != prev {
                 if !MAC || x - last_label >= 24. {

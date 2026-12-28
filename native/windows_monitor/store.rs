@@ -261,6 +261,9 @@ impl Store {
         self.commit(next)?;
         if !self.settings.scan_local_logs {
             self.stop_scan();
+            if let Some(scanner) = &mut self.scanner {
+                scanner.release_cache();
+            }
             self.activity = None;
         }
         Ok(())
@@ -610,9 +613,6 @@ impl Store {
         if let Some(c) = &self.scan_cancel {
             c.store(true, Ordering::Release);
         }
-        if let Some(scanner) = &mut self.scanner {
-            scanner.release_cache();
-        }
     }
     pub fn scanning(&self) -> bool {
         self.scan_cancel.is_some()
@@ -664,7 +664,7 @@ impl Store {
         let out = self.outbox.clone();
         thread::spawn(move || {
             let result = scanner
-                .scan_roots(
+                .scan_activity(
                     usage::Roots {
                         codex: &codex,
                         claude: &claude,
@@ -672,7 +672,6 @@ impl Store {
                     },
                     Utc::now(),
                     &Local,
-                    182,
                     &token,
                 )
                 .map_err(errors::file)
@@ -728,13 +727,13 @@ impl Store {
                     }
                 }
                 Event::Scanned(mut scanner, result) => {
-                    if self
+                    let cancelled = self
                         .scan_cancel
                         .take()
-                        .is_some_and(|v| v.load(Ordering::Acquire))
-                    {
+                        .is_some_and(|v| v.load(Ordering::Acquire));
+                    if !self.settings.scan_local_logs {
                         scanner.release_cache();
-                    } else {
+                    } else if !cancelled {
                         match result {
                             Ok(report) => self.activity = Some(report),
                             Err(e) => self.message = Some(e),
