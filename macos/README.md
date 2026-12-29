@@ -62,6 +62,10 @@ open -n "artifacts/QuotaBar.app" --args --demo
 | Claude | 로그인한 CLI 설정 폴더 선택 | 공식 `statusLine`의 5시간·주간 quota 스냅샷을 읽습니다. 연결 허용 체크 후 기존 status line을 감싸며, Claude에서 메시지를 보낸 뒤 데이터가 들어옵니다. 계정마다 별도 설정 폴더가 필요합니다. |
 | Antigravity | Google 계정으로 로그인한 공식 CLI 1.5.22 이상에서 `agy` 실행 파일 선택 | 현재 CLI 세션의 모델 그룹별 잔여 한도와 초기화 시각 |
 
+Antigravity 연결 시 [공식 CLI](https://antigravity.google/docs/cli-getting-started)의 기본 설치 경로인 `~/.local/bin/agy`를 권장합니다. 파일 선택 창에서 **⌘⇧G**를 눌러 경로를 입력할 수 있습니다. 셸 스크립트로 실행하는 Homebrew 래퍼는 지원하지 않습니다.
+
+QuotaBar는 연결할 때와 사용량을 조회할 때 심볼릭 링크를 해석한 뒤 실제 실행 파일과 모든 상위 폴더의 권한을 확인합니다. 소유자가 현재 사용자 또는 root여야 하며, 그룹이나 다른 사용자에게 쓰기가 허용되면 연결이 거부됩니다. ACL이 읽기·실행 범위를 넘어서는 권한을 부여한 경우에도 거부될 수 있습니다. 공유 설치 경로에서 연결이 실패하면 개인 계정에 설치한 공식 CLI를 선택하세요.
+
 Antigravity 사용량은 CLI가 제공하는 데이터에 따라 표시됩니다. [공식 CLI 사용량 안내](https://antigravity.google/docs/cli/commands/usage/)
 
 Dashboard의 **구독 현황**에서 Antigravity 카드의 **Claude and GPT models**를 **둘 다 표시**, **Dashboard만**, **상단바만**, **숨김** 중에서 선택할 수 있습니다. 상단바에 표시하려면 카드의 **상단바에 표시** 스위치도 켜세요.
