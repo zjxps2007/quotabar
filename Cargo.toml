@@ -45,7 +45,7 @@ memchr = "2"
 url = "2"
 indexmap = { version = "2", features = ["serde"] }
 serde = { version = "1", features = ["derive", "rc"] }
-serde_json = { version = "1", features = ["float_roundtrip", "raw_value", "unbounded_depth"] }
+serde_json = { version = "1.0.157", features = ["float_roundtrip", "raw_value", "unbounded_depth"] }
 sha2 = "0.10"
 uuid = { version = "1", features = ["v4"] }
 zeroize = { version = "1", features = ["alloc"] }

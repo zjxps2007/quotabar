@@ -3,6 +3,21 @@ use std::{ffi::OsString, os::windows::ffi::OsStringExt};
 use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
 
 #[test]
+fn settings_reject_nested_raw_values_without_changing_the_file() -> io::Result<()> {
+    let dir = std::env::temp_dir().join(format!("QuotaBar settings {}", Uuid::new_v4()));
+    fs::create_dir(&dir)?;
+    let path = dir.join("settings.json");
+    let input = br#"{"extra":{"$serde_json::private::RawValue":"{\"$serde_json::private::RawValue\":\"1\"}"}}"#;
+    fs::write(&path, input)?;
+    let result = Config::read(&canonical(&dir)?);
+    let after = fs::read(&path)?;
+    fs::remove_dir_all(dir)?;
+    assert!(result.is_err());
+    assert_eq!(after.as_slice(), input);
+    Ok(())
+}
+
+#[test]
 fn dos_alias_reconnects_to_the_same_profile_and_preserves_existing_callbacks() -> io::Result<()> {
     let root = std::env::temp_dir().join(format!("QuotaBar alias test {}", Uuid::new_v4()));
     let dir = root.join("Claude settings");

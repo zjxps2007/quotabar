@@ -466,6 +466,17 @@ mod tests {
     use chrono::Utc;
     use serde_json::json;
 
+    #[test]
+    fn nested_raw_values_are_rejected_in_documents_and_claims() {
+        let input =
+            br#"{"$serde_json::private::RawValue":"{\"$serde_json::private::RawValue\":\"1\"}"}"#;
+        let token = format!("test.{}.signature", URL_SAFE_NO_PAD.encode(input));
+        for platform in [Platform::Windows, Platform::Mac] {
+            assert!(matches!(document(input, platform), Err(Error::InvalidJson)));
+            assert!(claims(Some(&token), platform).is_null());
+        }
+    }
+
     fn jwt(payload: Value) -> String {
         format!(
             "test.{}.signature",
