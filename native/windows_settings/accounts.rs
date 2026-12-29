@@ -5,7 +5,10 @@ use crate::{
     credentials::{self, Platform, Provider},
     files, vault,
 };
-use std::{io, path::Path};
+use std::{
+    io,
+    path::{Component, Path, PathBuf, Prefix},
+};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -13,6 +16,26 @@ fn vault_error(_: io::Error) -> Error {
     Error::Io(io::Error::other(
         "인증 파일을 보호하거나 열 수 없습니다. 다시 연결하세요.",
     ))
+}
+
+fn is_drive_path(path: &Path) -> bool {
+    path.is_absolute()
+        && matches!(
+            path.components().next(),
+            Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::Disk(_))
+        )
+}
+
+fn source_path(path: &str) -> Result<PathBuf, Error> {
+    let invalid = || Error::Usage("path", "Windows 로컬 파일을 선택하세요.");
+    if !is_drive_path(Path::new(path)) {
+        return Err(invalid());
+    }
+    let absolute = std::path::absolute(path)?;
+    if !is_drive_path(&absolute) {
+        return Err(invalid());
+    }
+    Ok(absolute)
 }
 
 fn read_source(path: &Path) -> Result<Zeroizing<Vec<u8>>, Error> {
@@ -47,10 +70,7 @@ pub fn connect(
             ));
         }
         Source::File { provider, path } => {
-            if !Path::new(path).is_absolute() || path.starts_with(r"\\") {
-                return Err(Error::Usage("path", "Windows 로컬 파일을 선택하세요."));
-            }
-            let path = std::path::absolute(path)?;
+            let path = source_path(path)?;
             imported = read_source(&path)?;
             (
                 provider,
@@ -127,10 +147,11 @@ pub fn imported(
     identity: &str,
 ) -> Result<Zeroizing<Vec<u8>>, Error> {
     let directory = root.join("Credentials");
-    let path = Path::new(path);
-    let from_source = path.is_file();
-    let bytes = if from_source {
-        read_source(&std::path::absolute(path)?)?
+    // An empty source denotes a vault-only account.
+    let source = (!path.is_empty()).then(|| source_path(path)).transpose()?;
+    let file = source.filter(|path| path.is_file());
+    let bytes = if let Some(path) = &file {
+        read_source(path)?
     } else {
         vault::load(&directory, id)
             .map_err(vault_error)?
@@ -144,14 +165,14 @@ pub fn imported(
     if parsed.identity != identity {
         return Err(Error::Usage(
             "account_mismatch",
-            if from_source {
+            if file.is_some() {
                 "CLI에 다른 계정이 로그인되어 있습니다. 기존 계정과 섞지 않으려면 다시 연결하세요."
             } else {
                 "인증 계정이 일치하지 않습니다."
             },
         ));
     }
-    if from_source {
+    if file.is_some() {
         vault::save(&directory, id, &bytes).map_err(vault_error)?;
     }
     Ok(bytes)
@@ -161,6 +182,29 @@ pub fn imported(
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn credential_paths_require_a_rooted_drive_before_normalization() {
+        for path in [
+            r"\\server\share\auth.json",
+            "//server/share/auth.json",
+            r"\/server\share/auth.json",
+            r"/\server/share\auth.json",
+            r"\\?\UNC\server\share\auth.json",
+            "//?/UNC/server/share/auth.json",
+            r"\\.\C:\auth.json",
+            r"\\?\C:\auth.json",
+            r"C:auth.json",
+            r"\auth.json",
+            "auth.json",
+            "",
+        ] {
+            assert!(!is_drive_path(Path::new(path)), "{path}");
+        }
+        for path in [r"C:\Users\test\auth.json", "D:/test/auth.json"] {
+            assert!(source_path(path).is_ok(), "{path}");
+        }
+    }
 
     #[test]
     fn managed_login_revokes_pending_rotation_before_replacing_the_saved_credential() {
@@ -287,6 +331,21 @@ mod tests {
         let target = &settings.accounts[0].id;
         let id = guid(target).unwrap();
         let directory = root.join("Credentials");
+        let refresh = |path: &str| {
+            imported(
+                &root,
+                id,
+                Provider::Gemini,
+                path,
+                &settings.accounts[0].identity,
+            )
+        };
+        assert_eq!(refresh("").unwrap().as_slice(), old);
+        assert_eq!(refresh(old_path.to_str().unwrap()).unwrap().as_slice(), old);
+        assert!(matches!(
+            refresh("relative.json"),
+            Err(Error::Usage("path", _))
+        ));
         fs::write(&new_path, other).unwrap();
         let file = source(new_path.to_str().unwrap());
         let attempt = connect(&root, settings.clone(), file, Some(target), |_| Ok(()));
